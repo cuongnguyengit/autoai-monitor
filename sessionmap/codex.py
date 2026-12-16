@@ -1,0 +1,303 @@
+"""Read Codex rollouts without retaining prompts, shell output or inherited history."""
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+
+from .common import safe, timestamp
+from .codex_titles import topic
+
+
+_CLAUDE = re.compile(
+    r"""^\s*(?:&\s*)?(?:['"](?:[^'"\r\n]+[\\/])?|(?:[^\s"';&|]+[\\/])?)claude(?:\.exe|\.cmd|\.ps1)?['"]?(?=\s|$)""",
+    re.I,
+)
+_MANAGEMENT = re.compile(
+    r"^\s+(?:plugin|plugins|mcp|auth|agents|config|setup-token|doctor|install|update|upgrade|"
+    r"help|--help|-h|--version|-v)(?=\s|$|[;&|])", re.I,
+)
+# Skip examples inside strings, PowerShell here-strings and comments when looking
+# for a real print-mode invocation in a pipeline. Only inspect recorded shell items.
+_PIPE_PART = re.compile(
+    r"""(?ims)@'\r?\n.*?^'@|@"\r?\n.*?^"@|<\#.*?\#>|\#[^\r\n]*"""
+    r"""|[`\\].|'(?:''|[^'])*'|"(?:[`\\].|[^"`\\])*" """
+    r"""|(?<!\|)\|(?!\|)\s*(?:&\s*)?(?P<cli>claude(?:\.exe|\.cmd|\.ps1)?)(?=\s+(?:-p|--print)(?:\s|$))"""
+    r"""|(?P<separator>[;|\r\n])""",
+    re.X,
+)
+_SKILL = re.compile(
+    r"""^\s*(?:Get-Content|cat|type|head)\s+[^;|&\r\n]*?(?:^|[\\/\s"'])skills[\\/]([A-Za-z0-9._-]+)[\\/]SKILL\.md(?=$|[\s"'])""",
+    re.I,
+)
+_SHELL_TOOLS = {"exec_command", "shell", "shell_command", "powershell", "bash"}
+
+
+def _command(value):
+    """Extract just the script from a shell argv, or an actual direct invocation."""
+    if isinstance(value, str):
+        return value
+    if not isinstance(value, list) or not value or not all(isinstance(s, str) for s in value):
+        return ""
+    if _CLAUDE.match(value[0]):
+        return " ".join(value)
+    if re.search(r"(?:^|[\\/])(?:pwsh|powershell|bash|sh|zsh|cmd)(?:\.exe)?$", value[0], re.I):
+        if len(value) >= 3 and value[-2].lower() in {"-c", "-lc", "-command", "/c"}:
+            return value[-1]
+    return ""
+
+
+def _piped_claude(cmd):
+    if "|" not in cmd or "claude" not in cmd.lower():
+        return ""
+    start = None
+    for token in _PIPE_PART.finditer(cmd):
+        if token.lastgroup == "cli":
+            if start is not None:
+                return ""  # Do not attach one result to two different commands.
+            start = token.start("cli")
+        elif start is not None and token.lastgroup == "separator":
+            return cmd[start:token.start()]
+    return cmd[start:] if start is not None else ""
+
+
+def _classify(event, cmd):
+    match = _CLAUDE.match(cmd)
+    if match and not _MANAGEMENT.match(cmd[match.end():]):
+        event.update(kind="bridge", name="claude", _command=cmd)
+    elif command := _piped_claude(cmd):
+        event.update(kind="bridge", name="claude", _command=command)
+    elif match := _SKILL.match(cmd):
+        event.update(kind="skill", name=safe(match[1], "skill"))
+
+
+def _object(value):
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except ValueError:
+            return {}
+    return value if isinstance(value, dict) else {}
+
+
+def _num(value):
+    return value if isinstance(value, int) and value > 0 else 0
+
+
+def _result(value):
+    if isinstance(value, list):
+        return "\n".join(t for v in value
+                         if isinstance(t := v.get("text") if isinstance(v, dict) else v, str))
+    return value if isinstance(value, str) else ""
+
+
+def _usage(raw):
+    inp, out = _num(raw.get("input_tokens")), _num(raw.get("output_tokens"))
+    read = _num(raw.get("cached_input_tokens"))
+    write = _num(raw.get("cache_write_input_tokens"))
+    return {
+        "input": max(0, inp - read - write), "read": read, "write": write, "output": out,
+        "reasoning": _num(raw.get("reasoning_output_tokens")),
+        "total": _num(raw.get("total_tokens")) or inp + out,
+    }
+
+
+def _tool_event(p, ts, turn, pending):
+    typ, cid = p.get("type"), safe(p.get("call_id"))
+    if typ in ("function_call", "custom_tool_call"):
+        name = safe(p.get("name"), "tool")
+        namespace = safe(p.get("namespace"))
+        event = dict(kind="agent" if name == "spawn_agent" else "tool",
+                     name=f"{namespace}.{name}" if namespace else name, start=ts, end=None)
+        if name.lower() in _SHELL_TOOLS:
+            args = _object(p.get("arguments"))
+            _classify(event, _command(args.get("cmd") or args.get("command")))
+        turn["events"].append(event)
+        if cid:
+            pending[cid] = event
+    elif typ in ("function_call_output", "custom_tool_call_output"):
+        event = pending.pop(cid, None)
+        if event is None:
+            return
+        # A nested CommandExecution may already have supplied more precise bounds.
+        if event["end"] is None:
+            event["end"] = ts
+        output = p.get("output")
+        if event["kind"] == "bridge" and not event.get("_result"):
+            event["_result"] = _result(output)
+        if event["kind"] == "agent" and "target" not in event:
+            if target := safe(_object(output).get("agent_id")):
+                event["target"] = target
+        if isinstance(output, str) and re.match(r"(?:Exit code: |Process exited with code )-?[1-9]", output):
+            event["error"] = True
+
+
+def _completed(p, ts, turn, pending):
+    item = _object(p.get("item"))
+    event = pending.get(safe(item.get("id")))
+    if item.get("type") == "SubAgentActivity" and item.get("kind") == "started":
+        target = safe(item.get("agent_thread_id"))
+        if event and target:
+            event.update(kind="agent", target=target)
+    elif item.get("type") == "CommandExecution":
+        # Desktop wraps real shell commands in a JavaScript exec tool. Nested
+        # IDs differ from the outer one. Some commands finish after exec
+        # yields, when a different tool is pending. Match at launch time.
+        nested = dict(kind="tool", name="shell", start=timestamp(p.get("started_at_ms")),
+                      end=timestamp(p.get("completed_at_ms")) or ts)
+        _classify(nested, _command(item.get("command")))
+        if item.get("exit_code") not in (None, 0, "0") or item.get("status") == "failed":
+            nested["error"] = True
+        elif nested["kind"] == "tool":
+            return
+        if nested["kind"] == "bridge":
+            nested["_result"] = _result(item.get("aggregated_output"))
+        if event is None:
+            start = nested["start"]
+            pool = turn["events"] if start is not None else pending.values()
+            candidates = [e for e in pool
+                          if (e["name"] == "exec" or e["name"] in _SHELL_TOOLS
+                              or e.get("_command") == nested.get("_command", ""))
+                          and (start is None or (e["start"] is not None and e["start"] <= start
+                                                 and (e["end"] is None or start <= e["end"])))]
+            if len(candidates) == 1:
+                event = candidates[0]
+        if event is None:
+            turn["events"].append(nested)
+        elif nested["kind"] == "tool":
+            event["error"] = True
+        else:
+            nested["start"] = nested["start"] or event["start"]
+            event.update(nested)
+
+
+def _header(stream):
+    first = _object(stream.readline().decode("utf-8-sig", errors="replace"))
+    return _object(first.get("payload")) if first.get("type") == "session_meta" else {}
+
+
+def _segment(stream, meta):
+    # A child starts with its OWN header, followed by parent headers, turns,
+    # commands and even a synthetic abort. The ordinal is local to each file.
+    skip = _num(meta.get("subagent_history_start_ordinal"))
+    for ordinal, line in enumerate(stream, 1):
+        if ordinal >= skip:
+            yield line
+
+
+def _lines(stream, meta, continuations, warnings):
+    yield from _segment(stream, meta)
+    for path in continuations:
+        with path.open("rb") as extra:
+            header = _header(extra)
+            if header.get("id") != meta["id"]:
+                warnings.append("Bỏ qua phần log thiếu hoặc sai mã phiên.")
+                continue
+            yield from _segment(extra, header)
+
+
+def parse(path: Path, *, continuations=()) -> dict | None:
+    """Parse chronological segments as one thread, sharing usage and pending calls."""
+    with path.open("rb") as stream:
+        meta = _header(stream)
+        thread = safe(meta.get("id"))
+        if not thread:
+            return None
+        spawn = _object(_object(_object(meta.get("source")).get("subagent")).get("thread_spawn"))
+        parent = safe(meta.get("parent_thread_id")) or safe(spawn.get("parent_thread_id"))
+        label = safe(meta.get("agent_path") or spawn.get("agent_path")).rsplit("/", 1)[-1]
+        fallback = None
+        turns, warnings, pending, by_id = [], [], {}, {}
+        seen, prev, current = set(), {}, None
+        model = safe(meta.get("model"), "Codex")
+        bad = 0
+        for line in _lines(stream, meta, continuations, warnings):
+            try:
+                row = json.loads(line)
+            except (ValueError, RecursionError):
+                bad += 1
+                continue
+            if not isinstance(row, dict) or not isinstance(row.get("payload"), dict):
+                bad += 1
+                continue
+            p = row["payload"]
+            typ = row.get("type")
+            kind = p.get("type") if typ in ("event_msg", "response_item") else typ
+            if (fallback is None and not parent and kind == "message" and p.get("role") == "user"
+                    and p.get("thread_id", thread) == thread and isinstance(p.get("content"), list)):
+                for block in p["content"]:
+                    text = block.get("text") if isinstance(block, dict) else None
+                    if isinstance(text, str) and text.strip() and not text.lstrip().startswith("<environment_context>"):
+                        fallback = topic(text)
+                        break
+            if kind not in ("task_started", "task_complete", "turn_aborted", "turn_context", "token_count",
+                            "token_usage_record", "function_call", "custom_tool_call", "function_call_output",
+                            "custom_tool_call_output", "item_completed"):
+                continue
+            if p.get("thread_id") and p["thread_id"] != thread:
+                continue
+            ts = timestamp(row.get("timestamp"))
+            if ts is None:
+                bad += 1
+                continue
+            tid = safe(p.get("turn_id"))
+            turn = by_id.get(tid) if tid else current
+            if turn is None and current and current["status"] == "open" and kind != "task_started":
+                turn = current
+            if turn is None or (kind == "task_started" and not tid):
+                turn = dict(start=ts, end=ts, status="open", events=[], _legacy=[], _native=False)
+                turns.append(turn)
+                current = turn
+            if tid:
+                by_id[tid] = turn
+            if turn["status"] == "open":
+                turn["end"] = max(turn["end"], ts)
+            if kind in ("turn_context", "token_usage_record"):
+                model = safe(p.get("model"), model)
+            if kind in ("task_complete", "turn_aborted"):
+                duration = _num(p.get("duration_ms"))
+                if duration and turn["start"] == ts:
+                    turn["start"] = ts - duration
+                turn["end"] = turn["start"] + duration if duration else ts
+                turn["status"] = "aborted" if kind == "turn_aborted" else "error" if p.get("error") else "done"
+            elif kind == "token_usage_record":
+                if not isinstance(p.get("usage"), dict):
+                    continue
+                turn["_native"] = True
+                rid = safe(p.get("response_id"))
+                if rid and rid in seen:
+                    continue
+                if rid:
+                    seen.add(rid)
+                turn["events"].append(dict(kind="llm", name=model, start=None, end=ts, usage=_usage(p["usage"])))
+            elif kind == "token_count":
+                # Older CLIs only expose snapshots. Current ones emit both
+                # schemas, sometimes with a lag while a tool call is running.
+                info = _object(p.get("info"))
+                total = _object(info.get("total_token_usage"))
+                last = _object(info.get("last_token_usage"))
+                if total:
+                    now = _usage(total)
+                    if now["total"] < prev.get("total", 0):
+                        prev = {}
+                        if "Bộ đếm token đã đặt lại." not in warnings:
+                            warnings.append("Bộ đếm token đã đặt lại.")
+                    usage = {k: max(0, v - prev.get(k, 0)) for k, v in now.items()}
+                    prev = now
+                else:
+                    usage = _usage(last)
+                if usage["total"]:
+                    turn["_legacy"].append(dict(kind="llm", name=model, start=None, end=ts, usage=usage))
+            elif kind == "item_completed":
+                _completed(p, ts, turn, pending)
+            elif typ == "response_item":
+                _tool_event(p, ts, turn, pending)
+        if bad:
+            warnings.append(f"Bỏ qua {bad} dòng log thiếu hoặc lỗi.")
+        for turn in turns:
+            legacy = turn.pop("_legacy")
+            if not turn.pop("_native") and legacy:
+                turn["events"].extend(legacy)
+                turn["events"].sort(key=lambda e: e["start"] or e["end"] or 0)
+        return dict(id=thread, provider="codex", parent=parent or None, cwd=meta.get("cwd", ""),
+                    title=fallback or "", label=label or "Codex", model=model, turns=turns, warnings=warnings)

@@ -1,0 +1,11 @@
+*.py[cod]
+__pycache__/
+.pytest_cache/
+node_modules/
+dist/
+*.tgz
+.env
+.env.*
+*.jsonl
+*.db
+.DS_Store

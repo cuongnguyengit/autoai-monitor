@@ -1,0 +1,23 @@
+{
+  "name": "@cuongnguyengit/autoai-monitor",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Project-local session maps, token counts and timings for Codex and Claude Code",
+  "license": "UNLICENSED",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/cuongnguyengit/autoai-monitor.git"
+  },
+  "bin": {
+    "autoai-monitor": "bin/autoai-monitor.cjs"
+  },
+  "files": [
+    "bin/autoai-monitor.cjs",
+    "run_monitor.py",
+    "sessionmap/*.py",
+    "sessionmap/web/*"
+  ],
+  "engines": {
+    "node": ">=18"
+  }
+}

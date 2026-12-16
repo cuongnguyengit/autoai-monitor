@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#ffffff">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="AutoAI Monitor">
+  <meta name="mobile-web-app-capable" content="yes">
+  <title>AutoAI Monitor · Session Map</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <link rel="icon" href="/map.svg">
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/app.js"></script>
+</head>
+<body>
+  <header>
+    <button class="icon mobile" id="menu" aria-label="Danh sách phiên" aria-controls="sidebar" aria-expanded="false" data-i="menu"></button>
+    <div class="brand"><span class="mark" data-i="map"></span>AutoAI</div>
+    <span class="slash">/</span><strong>Monitor</strong>
+    <div class="push"></div>
+    <button id="live" aria-label="Tự cập nhật mỗi 5 giây" aria-pressed="true" title="Bật hoặc tạm dừng cập nhật 5 giây một lần"><i class="dot"></i><span>Tự cập nhật</span></button>
+    <button class="icon" id="refresh" title="Đọc lại log" aria-label="Đọc lại log" data-i="refresh"></button>
+    <button class="icon" id="help" title="Cách tính số liệu" aria-label="Cách tính số liệu" data-i="help"></button>
+  </header>
+  <div class="layout">
+    <button id="scrim" aria-label="Đóng danh sách phiên" hidden></button>
+    <aside id="sidebar">
+      <div class="filters">
+        <div class="row"><h2>Phiên làm việc</h2><span class="count" id="found"></span>
+          <button class="icon mobile push" id="closeMenu" aria-label="Đóng" data-i="close"></button></div>
+        <label class="search"><span data-i="search"></span>
+          <input id="query" type="search" aria-label="Tìm phiên" placeholder="Tìm tên phiên, ID, agent…" autocomplete="off">
+        </label>
+        <div class="tabs" id="filters">
+          <button data-provider="all" class="active">Tất cả</button><button data-provider="codex">Codex</button>
+          <button data-provider="claude">Claude</button><button data-provider="mixed" aria-label="Gọi chéo CLI" title="Phiên gọi chéo giữa Codex và Claude" data-i="link"></button>
+        </div>
+      </div>
+      <div id="sessions"></div>
+      <div class="scope"><span data-i="folder"></span><span id="scope">AutoAI</span><div class="push"></div><span id="scopeMode"></span></div>
+    </aside>
+    <main>
+      <div class="syncbar">
+        <span id="source"><span id="sourceIcon" data-i="device"></span><b id="sourceName">AutoAI</b></span>
+        <span id="updated">Đang kết nối…</span>
+        <button class="push" id="install" aria-haspopup="dialog"><span data-i="install"></span>Cài ứng dụng</button>
+      </div>
+      <div id="connection" role="status" hidden>
+        <span data-i="offline"></span><span id="message"></span><button id="retry" class="push">Thử lại</button>
+      </div>
+      <div id="periods" hidden>
+        <div class="periodTitle"><span data-i="token"></span>Token mọi phiên</div>
+        <div class="period"><span>Hôm nay</span><b id="today"></b></div>
+        <div class="period"><span>Tuần này</span><b id="week"></b></div>
+        <div class="period"><span>Tháng này</span><b id="month"></b></div>
+      </div>
+      <div id="notice" role="status" hidden></div>
+      <div id="empty"><span data-i="map"></span><strong id="emptyTitle">Đang đọc dữ liệu phiên…</strong><p id="emptyText"></p></div>
+      <div id="detail" hidden>
+        <div id="headline"></div>
+        <div id="metrics" class="panel"></div>
+        <section class="panel">
+          <div class="bar"><span data-i="map"></span><h2>Bản đồ phiên</h2>
+            <div class="legend"><i class="dot codex"></i>Codex<i class="dot claude"></i>Claude<i class="dot tool"></i>Công cụ</div>
+            <div class="push"></div><div id="pager"></div>
+          </div>
+          <div id="workspace">
+            <div id="canvas"><div id="crumbs"></div><div id="graph"></div></div>
+            <div id="inspector"></div>
+          </div>
+        </section>
+        <section class="panel timeline">
+          <div class="bar"><span data-i="list"></span><h2>Dòng thời gian</h2><span class="count" id="events"></span>
+            <div class="push"></div>
+            <select id="owner" aria-label="Lọc theo agent"></select>
+            <select id="turn" aria-label="Lọc lượt"></select>
+            <select id="kind" aria-label="Lọc loại sự kiện">
+              <option value="all">Mọi sự kiện</option><option value="turn">Tóm tắt từng lượt</option>
+              <option value="llm">Model</option><option value="tool">Công cụ</option>
+              <option value="agent">Agent / CLI</option><option value="skill">Skill</option><option value="error">Có lỗi</option>
+            </select>
+          </div>
+          <div id="selection" hidden></div>
+          <div class="tablewrap"><table>
+            <thead><tr><th>Thời điểm</th><th>Agent</th><th>Lượt</th><th>Thao tác</th><th>Thời lượng</th><th>Token</th></tr></thead>
+            <tbody id="rows"></tbody>
+          </table></div>
+          <button id="more" hidden>Xem thêm</button>
+        </section>
+        <footer>Giờ Việt Nam · UTC+7 <span id="footerMode">Chỉ đọc</span></footer>
+      </div>
+    </main>
+  </div>
+  <dialog id="titleEditor" aria-labelledby="editTitle">
+    <form id="titleForm">
+      <div class="row"><h2 id="editTitle">Đổi tên phiên</h2>
+        <button type="button" class="icon push" id="cancelTitle" aria-label="Đóng" data-i="close"></button></div>
+      <p>Tên bạn đặt chỉ lưu trên trình duyệt này.</p>
+      <input id="sessionTitle" aria-label="Tên phiên" maxlength="160" autocomplete="off" autofocus>
+      <p class="original">Tên mặc định · <span id="originalTitle"></span></p>
+      <p id="titleError" role="alert" hidden>Trình duyệt đang chặn lưu tên phiên.</p>
+      <div class="row"><button type="button" id="restoreTitle">Dùng tên mặc định</button>
+        <button type="submit" class="push" id="saveTitle">Lưu tên</button></div>
+    </form>
+  </dialog>
+  <dialog id="guide">
+    <div class="row"><h2>Cách đọc bản đồ</h2><button class="icon push" id="dismiss" data-i="close" aria-label="Đóng"></button></div>
+    <p>Tìm theo tên phiên có dấu hoặc không dấu, ID, agent hay model. Phiên chưa đặt tên dùng tên tác vụ hoặc giờ bắt đầu. Dùng “Đổi tên” để đặt tên riêng trên thiết bị này.</p>
+    <p>Chọn một phiên trong danh sách. Trên điện thoại, mở danh sách bằng nút ☰. Chạm vào agent để xem nhánh con, số liệu riêng và dòng thời gian. Chạm vào công cụ để tìm từng lần gọi. Chọn “Tóm tắt từng lượt” trong bộ lọc sự kiện để xem thời gian và token mỗi lượt.</p>
+    <h3>Token</h3>
+    <p>Tổng của các nút có dữ liệu, gồm đầu vào mới, đọc cache, ghi cache và đầu ra. Token suy luận nằm trong đầu ra. Mỗi lần model đọc lại ngữ cảnh đều có thể phát sinh token. Đây là lượng sử dụng do CLI báo, không phải chi phí.</p>
+    <h3>Thời gian xử lý</h3>
+    <p>Codex dùng thời lượng từng lượt. Claude dùng khoảng từ yêu cầu API đến phản hồi và từ lúc gọi công cụ đến lúc nhận kết quả. Nếu thiếu giờ bắt đầu API, dùng mốc trước đó trong cùng lượt và đánh dấu ước tính. Thời gian này có thể gồm chờ công cụ hoặc duyệt quyền.</p>
+    <p>Các khoảng chạy song song chỉ tính một lần. Lượt còn mở tính đến sự kiện gần nhất. Với bản ghi chỉ có giờ kết thúc, bảng hiển thị giờ đó và để trống thời lượng.</p>
+    <h3>Liên kết</h3>
+    <p>Nút mắt xích lọc các phiên gọi chéo giữa Codex và Claude. Chọn “Agent / CLI” trong dòng thời gian để xem từng lần gọi. “Chưa nối ID” nghĩa là có lệnh gọi nhưng chưa xác định được phiên đích. Token của phiên đích đó chưa được tính.</p>
+    <p>Mũi tên nối phiên cha với agent, CLI hoặc công cụ. Chỉ nối khi có ID. Phiên dùng lại được mở riêng. Dấu — nghĩa là chưa có dữ liệu. Một lần đọc SKILL.md trong Codex chỉ cho thấy đã đọc hướng dẫn.</p>
+    <h3>Dữ liệu cục bộ</h3>
+    <p>Trang kiểm tra thay đổi mỗi 5 giây khi đang mở. Trình duyệt không nhận prompt, lệnh shell hay kết quả thô.</p>
+  </dialog>
+  <dialog id="installation" aria-labelledby="installTitle">
+    <div class="row"><span class="mark" data-i="map"></span><h2 id="installTitle">Cài AutoAI Monitor</h2>
+      <button class="icon push" id="closeInstall" data-i="close" aria-label="Đóng"></button></div>
+    <p id="secureHint" hidden>Để cài ứng dụng, mở địa chỉ localhost trên máy chạy Monitor.</p>
+    <button id="nativeInstall" hidden>Cài ứng dụng</button>
+    <h3 id="desktopInstall">Trên máy tính</h3>
+    <p>Mở menu trình duyệt, chọn <b>Cài đặt ứng dụng</b> hoặc <b>Thêm vào màn hình chính</b>.</p>
+    <p class="installNote" id="installNote">Bản local chỉ mở trên máy chạy Monitor. Giữ terminal đang chạy để xem dữ liệu phiên.</p>
+  </dialog>
+</body>
+</html>
