@@ -1,0 +1,5 @@
+{
+  "dependencies": {
+    "@openartifactsai/cli": "0.28.6"
+  }
+}

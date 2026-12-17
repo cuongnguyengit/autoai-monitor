@@ -2,20 +2,48 @@
 
 Xem **token, thời gian xử lý và đường gọi giữa Codex với Claude Code** theo từng project. Dashboard đọc log trên máy của bạn. Bạn có thể bật Chat để tiếp tục phiên, đọc mã nguồn và gửi tệp cho Agent.
 
-## Chạy ngay bằng npx
+## Cài Chat, bộ đọc tệp và Open Artifacts
+
+Trong thư mục dự án tin cậy, dùng Python 3.11+ có pip, Node.js 22.18+ có npm và npx, Git và CLI đã đăng nhập. Nếu đang chạy v1.1.0, hãy dừng Monitor rồi chạy lệnh sau tại thư mục gốc.
+
+```sh
+npx -y github:cuongnguyengit/autoai-monitor#v1.2.0 --setup --chat
+```
+
+Các lần sau chỉ cần `--chat`. Dùng `--setup-artifacts --chat` nếu đã cài bộ đọc. Với bản apt hoặc Python, thay phần trước các tùy chọn bằng `autoai-monitor` hoặc `python tools/autoai-monitor.pyz`. Trên Linux, chạy lệnh thiết lập bằng tài khoản thường.
+
+### OTP trên Windows
+
+Khi bật Chat, bấm **Thiết lập OTP** bên cạnh **Phiên mới** hoặc nút **OTP** trên thanh Chat. Chọn **Mở cửa sổ thiết lập** rồi **Tạo mã QR**. Dùng ứng dụng xác thực quét mã và nhập 6 chữ số trong cửa sổ đó. Có thể mở trình thiết lập riêng ngay cả khi chưa có phiên.
+
+```powershell
+npx -y github:cuongnguyengit/autoai-monitor#v1.2.0 --setup-otp
+```
+
+Cần Python Windows có Tcl/Tk. Mỗi dự án có khóa riêng, được bảo vệ bằng tài khoản Windows hiện tại. Mã QR chỉ hiện trong cửa sổ Windows trên máy nguồn. Lệnh cài đặt không tự tạo khóa OTP. Nếu đã cài cho dự án này, trình thiết lập giữ nguyên khóa cũ. Sau khi xác nhận, đợi mã mới rồi chọn **Toàn quyền** nếu cần. Linux và macOS không hỗ trợ OTP hoặc Toàn quyền trong bản này.
+
+### Open Artifacts cho Codex và Claude Code
+
+- Trình cài dùng npm với phiên bản và mã toàn vẹn đã ghim cho `@openartifactsai/cli@0.28.6`. Thư viện riêng theo dự án, bộ chạy và cấu hình cổng nằm trong `~/.autoai-monitor/artifacts/`. Không cần giữ thư mục tạm npx.
+- Cả `.agents/skills/artifact/` và `.claude/skills/artifact/` nhận cùng skill. Trình cài thêm MCP `open-artifacts` vào `.codex/config.toml` và `.mcp.json`, giữ các máy chủ khác, sao lưu tệp sắp thay đổi dưới thư mục người dùng và dừng nếu phát hiện cấu hình trùng tên khác. Kiểm tra các đường dẫn tuyệt đối của máy trước khi chia sẻ cấu hình qua Git.
+- Mở lại hai CLI ở gốc dự án. [Codex cần dự án được tin cậy](https://learn.chatgpt.com/docs/extend/mcp?surface=cli). Claude Code có thể yêu cầu duyệt máy chủ của dự án. Chỉ xác nhận nếu bạn tin cậy dự án. Kiểm tra bằng `codex mcp get open-artifacts` và `claude mcp get open-artifacts`.
+- Trong Codex, gõ `$artifact`. Trong Claude Code, gõ `/artifact`. Trong Monitor, bấm **Artifacts** hoặc chọn quyền **Cho sửa** rồi bắt đầu yêu cầu bằng `/artifact` tại phiên ở gốc dự án. Ví dụ, `/artifact Tạo một trang tổng hợp các mốc phát hành`. Khi Claude chạy trong chế độ an toàn của Monitor, lệnh gọi công cụ cục bộ vẫn qua quy trình duyệt.
+- Sửa Page và xem trước ngay trong Monitor. Với Docs, bấm **Sửa trong Docs** để vào trình soạn thảo gốc. Mở thư viện đầy đủ để dùng các loại khác. Các tệp mặc định nằm trong `artifacts/` của dự án. Không xóa thư mục này khi cập nhật. Bản local không có dịch vụ chuyển bình luận vào phiên đang chạy trên homelab.
+
+## Chạy riêng dashboard bằng npx
 
 Mở terminal tại thư mục project rồi chạy một lệnh.
 
 ```sh
-npx -y github:cuongnguyengit/autoai-monitor#v1.1.0
+npx -y github:cuongnguyengit/autoai-monitor#v1.2.0
 ```
 
-Cần Node.js 18+ có npx, Git và Python 3.11+. Lệnh tải Monitor từ GitHub rồi mở trình duyệt. Giữ terminal mở và nhấn `Ctrl+C` để dừng. Monitor không tạo file cấu hình trong project.
+Cần Node.js 18+ có npx, Git và Python 3.11+. Lệnh tải Monitor từ GitHub rồi mở trình duyệt. Giữ terminal mở và nhấn `Ctrl+C` để dừng. Chế độ dashboard này không tạo tệp cấu hình trong dự án.
 
 Để dùng **Chat và gửi ảnh, PDF, Word, Excel**, cài và đăng nhập Codex CLI hoặc Claude Code trên máy đó. Từ thư mục dự án tin cậy, chạy lệnh này thay cho lệnh trên.
 
 ```sh
-npx -y github:cuongnguyengit/autoai-monitor#v1.1.0 --chat --setup-uploads
+npx -y github:cuongnguyengit/autoai-monitor#v1.2.0 --chat --setup-uploads
 ```
 
 Lần đầu, `--setup-uploads` dùng pip tải các bộ đọc tệp vào `~/.autoai-monitor/readers/`. Không cài thư viện vào project hay Python hệ thống. Lần sau có thể bỏ `--setup-uploads`. Nếu có nhiều Python, đặt biến môi trường `AUTOAI_MONITOR_PYTHON` thành đường dẫn tuyệt đối đến trình thông dịch bạn muốn dùng.
@@ -26,7 +54,7 @@ Lần đầu, `--setup-uploads` dùng pip tải các bộ đọc tệp vào `~/.
 
 ## Cài bằng apt trên Ubuntu và Debian
 
-Cần bản phân phối có Python 3.11+ trong kho phần mềm, ví dụ Ubuntu 24.04 hoặc Debian 12. Tải [gói .deb mới nhất](https://github.com/cuongnguyengit/autoai-monitor/releases/latest/download/autoai-monitor.deb) rồi cài bằng apt. Cách này không cần Node.js.
+Cần bản phân phối có Python 3.11+ trong kho phần mềm, ví dụ Ubuntu 24.04 hoặc Debian 12. Tải [gói .deb mới nhất](https://github.com/cuongnguyengit/autoai-monitor/releases/latest/download/autoai-monitor.deb) rồi cài bằng apt. Dashboard và Chat cơ bản qua apt không cần Node.js.
 
 ```sh
 curl -fLO https://github.com/cuongnguyengit/autoai-monitor/releases/latest/download/autoai-monitor.deb
@@ -75,6 +103,9 @@ Nếu dự án đã có tệp cũ `AutoAI-Monitor.cmd`, Windows có thể ưu ti
 | --- | --- |
 | `--root DIR` | Chọn thư mục project thay cho thư mục hiện tại. |
 | `--chat` | Bật Chat cho một dự án. Mặc định tắt. |
+| `--setup` | Cài bộ đọc tệp và Open Artifacts cho cả hai CLI. Thêm `--chat` để mở Monitor sau khi cài. |
+| `--setup-otp` | Mở trình thiết lập OTP của dự án trên Windows. |
+| `--setup-artifacts` | Cài Open Artifacts, skill và MCP cho dự án hiện tại. |
 | `--setup-uploads` | Cài bộ đọc tài liệu và ảnh cho Python đang dùng. Nếu chạy riêng, lệnh cài xong sẽ thoát. |
 | `--claude-terminal` | Chỉ khi dùng CC Auto trên Windows, kết hợp với `--chat`. |
 | `--check` | In số phiên, token và lỗi đọc rồi thoát. |
@@ -90,7 +121,7 @@ Monitor chỉ lắng nghe trên `127.0.0.1`. Không cần API key, hook hay tài
 
 Monitor đọc `CODEX_HOME` (mặc định `~/.codex`) và `CLAUDE_CONFIG_DIR` (mặc định `~/.claude`). Project được nhận diện theo thư mục làm việc trong log. Phiên ngoài project chỉ xuất hiện khi được liên kết bằng ID. Nếu chưa thấy dữ liệu, hãy thử `--check` và kiểm tra xem CLI có lưu phiên trong project đó hay không.
 
-Dashboard hiển thị tiêu đề, ID, tên công cụ và số liệu. Tên tự đặt trên dashboard chỉ lưu trong trình duyệt đó. Tùy chỉnh dự án lưu trong `~/.autoai-monitor/projects/`. Bản phát hành cục bộ không cấu hình Tailscale, homelab hay Open Artifacts.
+Dashboard hiển thị tiêu đề, ID, tên công cụ và số liệu. Tên tự đặt trên dashboard chỉ lưu trong trình duyệt đó. Tùy chỉnh dự án lưu trong `~/.autoai-monitor/projects/`. Bản phát hành cục bộ không cấu hình Tailscale hay homelab. Open Artifacts chạy trên máy của bạn khi cài riêng hoặc dùng `--setup`.
 
 ## Chat và quyền truy cập
 
@@ -107,6 +138,6 @@ python3 -I -S -X utf8 run_monitor.py --root /path/to/project
 python3 -B -I -S -X utf8 -m unittest discover -s tests
 ```
 
-Trên Windows, dùng `python` thay cho `python3`. Chạy `python3 scripts/build_deb.py` và `python3 scripts/build_pyz.py` để tạo các gói trong `dist/`. Dùng `npm pack` để đóng gói cho npm. Gói npx được phân phối qua GitHub.
+Trên Windows, dùng `python` thay cho `python3`. Chạy `python3 scripts/build_deb.py` và `python3 scripts/build_pyz.py` để tạo các gói trong `dist/`. Dùng `npm pack` để đóng gói cho npm. Gói npx được phân phối qua GitHub. [Giấy phép các thư viện dùng cho trình soạn thảo](sessionmap/web/artifact-editor-license.txt) được đóng kèm bản phát hành.
 
 Thư viện vẽ sơ đồ có [giấy phép Mermaid](sessionmap/web/mermaid-license.txt) và thông báo đi kèm bản phân phối. Mã QR dùng [QR Code generator của Project Nayuki](sessionmap/_qrcodegen.py).

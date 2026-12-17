@@ -1,10 +1,12 @@
 // The shell is public. Never handle API requests or cache session URLs or headers.
-const CACHE = "autoai-monitor-shell-local-1.1.0";
+const CACHE = "autoai-monitor-shell-local-1.2.0";
 const SHELL = new Map([
   ["/", "text/html"], ["/app.js", "javascript"], ["/style.css", "text/css"],
   ["/chat.js", "javascript"], ["/chat.css", "text/css"],
   ["/attachments.js", "javascript"], ["/attachments.css", "text/css"],
   ["/documents.js", "javascript"], ["/documents.css", "text/css"],
+  ["/artifact.html", "text/html"], ["/artifacts.js", "javascript"], ["/artifacts.css", "text/css"],
+  ["/artifact-editor.min.js", "javascript"],
   ["/controls.js", "javascript"], ["/controls.css", "text/css"],
   ["/theme.js", "javascript"], ["/theme.css", "text/css"],
   ["/map-layout.js", "javascript"], ["/map-details.js", "javascript"], ["/session-tree.js", "javascript"],

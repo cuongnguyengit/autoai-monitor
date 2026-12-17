@@ -1,4 +1,32 @@
 /* Composer controls share the provider tint and theme of the full-screen chat. */
+.otpEntry {
+  display:inline-flex;align-items:center;justify-content:center;gap:5px;flex:none;
+  min-height:34px;padding:0 10px;border:1px solid var(--line);border-radius:9px;
+  font-size:13px;font-weight:600;color:var(--brand);white-space:nowrap;
+}
+.otpEntry svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linejoin:round;stroke-linecap:round}
+.otpEntry:hover{background:var(--soft)}
+#agentChat .otpEntry{color:var(--chat-ink);border-color:var(--chat-rule);font-size:12px;margin-right:3px}
+#agentChat .otpEntry:hover{background:var(--hover)}
+.otpGuide{width:min(430px,94vw);padding:22px;background:var(--panel,#fff);color:var(--fg)}
+.otpGuide h2{margin:0 0 9px;font-size:19px}
+.otpGuide p{line-height:1.55;color:var(--muted)}
+.otpGuide .otpGuideStatus{margin:15px 0;padding:13px;border-radius:10px;color:var(--fg);background:var(--bg)}
+.otpGuideActions{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap}
+.otpGuideActions button{min-height:39px;font-size:13px;font-weight:600;padding:7px 10px;border-radius:8px}
+.otpGuideActions button:first-child{margin-right:auto}
+.otpGuideActions button:hover{background:var(--soft)}
+.otpGuideActions .otpGuidePrimary,.otpGuideActions .otpGuidePrimary:hover{background:var(--brand);color:var(--panel,#fff)}
+@media(max-width:1050px){
+  .otpEntryLong{display:none}
+  .otpEntry{padding-inline:7px;min-height:36px}
+}
+@media(max-width:520px){
+  .otpEntry svg{display:none}
+  .otpEntry{min-width:40px;min-height:39px;padding-inline:4px;font-size:12px}
+  .otpGuide{padding:18px}
+  .otpGuideActions button{min-height:43px}
+}
 #agentChat :is(.cc-trigger,.cc-sheet,.cc-request) svg {
   flex:none;width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.7;
   stroke-linecap:round;stroke-linejoin:round;

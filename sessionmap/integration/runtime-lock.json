@@ -1,0 +1,24 @@
+{
+  "name": "artifact-runtime",
+  "lockfileVersion": 3,
+  "requires": true,
+  "packages": {
+    "": {
+      "dependencies": {
+        "@openartifactsai/cli": "0.28.6"
+      }
+    },
+    "node_modules/@openartifactsai/cli": {
+      "version": "0.28.6",
+      "resolved": "https://registry.npmjs.org/@openartifactsai/cli/-/cli-0.28.6.tgz",
+      "integrity": "sha512-I0go8huj6XGkCxAFZIZne/mAzYGmUUnO8sD0c3vEue6+Sb6HbCvPwH82/XrPrbPjL2UFYr50tNdpVFZqfGMrYA==",
+      "license": "Apache-2.0",
+      "bin": {
+        "open-artifacts": "scripts/open-artifacts.mjs"
+      },
+      "engines": {
+        "node": ">=22.18"
+      }
+    }
+  }
+}

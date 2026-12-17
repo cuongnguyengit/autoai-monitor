@@ -25,6 +25,8 @@ _DISABLED = {"read": _OFF, "plan": _OFF, "ask": _OFF, "edit": _EDIT_OFF,
 _WRITE = dict(network_access=False, writable_roots=[], exclude_tmpdir_env_var=True, exclude_slash_tmp=True)
 _WINDOWS = os.name == "nt"
 _POLICY = {"approvalPolicy": "on-request", "approvalsReviewer": "user"}
+_ARTIFACT_SERVER = "monitor-artifacts"
+_ARTIFACT_TOOLS = ("Artifact", "ArtifactData", "ArtifactComments")
 _DENY = {
     "item/commandExecution/requestApproval": {"decision": "decline"},
     "item/fileChange/requestApproval": {"decision": "decline"},
@@ -105,11 +107,43 @@ def _thread(result, uid, cwd, *, private=False):
     return thread["id"]
 
 
-def _options(config, mode="read"):
+def _artifact_server(cwd):
+    from .artifact_setup import command
+    node, *args = command(cwd)
+    return dict(command=node, args=args, cwd=str(cwd),
+                required=True, enabled=True, enabled_tools=list(_ARTIFACT_TOOLS),
+                default_tools_approval_mode="approve")
+
+
+def _check_artifact_tools(status, *, none=False):
+    # Disabled entries remain visible in the native list. No other server may
+    # be starting or expose tools when the user's message enters this thread.
+    found = False
+    if status.get("nextCursor"):
+        raise _Failure(_UNSAFE)
+    for row in status["data"]:
+        if row.get("runtimeStatus") == "disabled" and not row.get("tools"):
+            continue
+        if (none or found or row.get("name") != _ARTIFACT_SERVER or row.get("runtimeStatus") != "connected"
+                or row.get("httpOrigin") or row.get("pluginId") or row.get("toolsError")
+                or not isinstance(row.get("tools"), dict) or set(row["tools"]) != set(_ARTIFACT_TOOLS)):
+            raise _Failure(_UNSAFE)
+        found = True
+    if not found and not none:
+        raise _Failure("Không kết nối được máy chủ artifact của workspace.")
+
+
+def _disabled(mode, artifact):
+    # Artifact tools belong to this one caller, never a delegated agent.
+    base = _DISABLED[mode]
+    return (*base, "multi_agent") if artifact and "multi_agent" not in base else base
+
+
+def _options(config, mode="read", *, artifact=False):
     # An empty TOML table merges with existing servers. Disable each effective
     # server by name, without copying any commands, headers or environment.
     flags = config.get("features") or {}
-    disabled = _DISABLED[mode]
+    disabled = _disabled(mode, artifact)
     for feature in disabled:
         value = flags.get(feature, False)
         if isinstance(value, dict):
@@ -120,6 +154,8 @@ def _options(config, mode="read"):
         raise _Failure(_UNSAFE)
     servers = config.get("mcp_servers") or {}
     if not isinstance(servers, dict):
+        raise _Failure(_UNSAFE)
+    if artifact and (mode not in ("edit", "full") or _ARTIFACT_SERVER in servers):
         raise _Failure(_UNSAFE)
     options = {"mcp_servers": {key: {"enabled": False, "required": False, "enabled_tools": []} for key in servers},
                "features": dict.fromkeys(disabled, False), "web_search": "disabled", "notify": []}
@@ -190,9 +226,11 @@ def _text_output(data):
 
 
 class _Client:
-    def __init__(self, proc, emit, stop, options=None):
+    def __init__(self, proc, emit, stop, options=None, *, artifact=False, comment_only=False):
         self.proc, self.emit, self.stop = proc, emit, stop
-        self.rich = options is not None
+        self.artifact = artifact
+        self.comment_only = comment_only
+        self.rich = options is not None and not comment_only
         self.options = options or {}
         self.mode = self.options.get("permission", "read")
         self.patches, self.finished, self.selection = {}, set(), {}
@@ -225,6 +263,8 @@ class _Client:
 
     def item(self, item, done):
         kind, uid = item["type"], item.get("id")
+        if self.comment_only and kind not in ("userMessage", "agentMessage", "reasoning", "contextCompaction"):
+            raise _Failure(_UNSAFE)
         if not self.rich or not uid or uid in self.finished:
             return
         if done:
@@ -268,6 +308,9 @@ class _Client:
             self.event(uid, "agent", "Agent · " + action, "\n".join([agent, _short(item.get("model")), *lines]), status)
         elif kind in ("mcpToolCall", "dynamicToolCall", "functionCallOutput"):
             name = _short(item.get("tool") or item.get("name"), 100)
+            if self.artifact and kind == "mcpToolCall":
+                self.event(uid, "tool", name, "", status)
+                return
             args = json.dumps(item["arguments"], ensure_ascii=False) if "arguments" in item else ""
             output = _text_output(item.get("result") or item.get("contentItems") or item.get("output"))
             self.event(uid, "tool", name or "Công cụ", args + "\n" + output, status)
@@ -439,7 +482,9 @@ class _Client:
                 raise _Failure("Chính sách Codex không cho phép Full Access trong dự án này.")
         config = self.call("config/read", {"cwd": str(cwd), "includeLayers": False})["config"]
         options = dict(_POLICY, cwd=str(cwd), sandbox="workspace-write" if edit else "read-only",
-                       config=_options(config, self.mode))
+                       config=_options(config, self.mode, artifact=self.artifact))
+        if self.artifact:
+            options["config"]["mcp_servers"][_ARTIFACT_SERVER] = _artifact_server(cwd)
         if private:
             options["sandbox"] = "danger-full-access"
         self.select(config)
@@ -478,6 +523,9 @@ class _Client:
         if self.options.get("model") and result.get("model") != self.options["model"]:
             raise _Failure(_MODEL)
         self.uid = _thread(result, uid, cwd, private=private)
+        if self.artifact or self.comment_only:
+            _check_artifact_tools(self.call("mcpServerStatus/list", {
+                "threadId": self.uid, "detail": "toolsAndAuthOnly", "limit": 100}), none=self.comment_only)
         if not private:
             self.emit("session", self.uid)
 
@@ -578,12 +626,17 @@ class _Client:
 
 
 @contextmanager
-def _server(executable, cwd, home, emit, stop, options, *, timeout=None, grant=None, session_id=None):
+def _server(executable, cwd, home, emit, stop, options, *, timeout=None, grant=None, session_id=None,
+            artifact=False, comment_only=False):
     if options is not None and not isinstance(options, dict):
         raise _Failure(_UNSAFE)
     options = dict(options) if options is not None else None
     mode = (options or {}).get("permission", "read")
     if not isinstance(mode, str) or mode not in _DISABLED:
+        raise _Failure(_UNSAFE)
+    if artifact and mode not in ("edit", "full"):
+        raise _Failure(_UNSAFE)
+    if comment_only and (mode != "read" or not session_id or grant is not None or artifact):
         raise _Failure(_UNSAFE)
     if any(not isinstance((options or {}).get(k, ""), str) for k in ("model", "effort")):
         raise _Failure(_MODEL)
@@ -605,16 +658,16 @@ def _server(executable, cwd, home, emit, stop, options, *, timeout=None, grant=N
                          "-c", "sandbox_workspace_write.exclude_tmpdir_env_var=true",
                          "-c", "sandbox_workspace_write.network_access=false",
                          "-c", "sandbox_workspace_write.writable_roots=[]"])
-        if options is not None:
+        if options is not None and not comment_only:
             args.extend(["--enable", "default_mode_request_user_input"])
-        for feature in _DISABLED[mode]:
+        for feature in _disabled(mode, artifact):
             args.extend(["--disable", feature])
         env = dict(os.environ, CODEX_HOME=str(home))
         env.pop("CODEX_THREAD_ID", None)
         proc = subprocess.Popen(args, cwd=cwd, env=env, shell=False, stdin=subprocess.PIPE,
                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        client = _Client(proc, emit, stop, options)
+        client = _Client(proc, emit, stop, options, artifact=artifact, comment_only=comment_only)
         client.cwd = cwd
         try:
             if timeout is not None:
@@ -636,14 +689,21 @@ def catalog(executable, cwd, home):
 
 
 def run(executable: str, cwd: Path, home: Path, session_id: str | None,
-        prompt: str, emit, stop: threading.Event, *, options=None, grant=None,
-        images: tuple[bytes, ...] = ()) -> None:
+        prompt: str, emit, stop: threading.Event, *, options=None, grant=None, artifact=False,
+        comment_only=False, images: tuple[bytes, ...] = ()) -> None:
     """One isolated stdio client. Raster input never requires file tools or extra permissions."""
     if stop.is_set():
         return
+    if artifact:
+        from .chat import _ARTIFACT_REQUEST
+        if artifact is not True or not _ARTIFACT_REQUEST.match(prompt.strip()):
+            raise _Failure(_UNSAFE)
+    if comment_only and images:
+        raise _Failure(_UNSAFE)
     encoded = encode_images(images)
     try:
-        with _server(executable, cwd, home, emit, stop, options, grant=grant, session_id=session_id) as client:
+        with _server(executable, cwd, home, emit, stop, options, grant=grant, session_id=session_id,
+                     artifact=artifact, comment_only=comment_only) as client:
             client.connect(session_id)
             client.chat(prompt, encoded)
     except _Stopped:

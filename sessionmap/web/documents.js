@@ -33,6 +33,19 @@
     return frame;
   }
 
+  // Scripts run only after an explicit click, in a fresh, opaque sandbox.
+  function interactivePreview(source,name){
+    const frame=make("iframe","docHtml docInteractive");
+    frame.setAttribute("sandbox","allow-scripts");
+    frame.referrerPolicy="no-referrer";
+    frame.title="Chạy thử · "+name;
+    frame.addEventListener("load",()=>{
+      if(frame.isConnected)frame.contentWindow.postMessage({artifact:source},"*");
+    },{once:true});
+    frame.src="/artifact.html";
+    return frame;
+  }
+
   function init({api,session,mobile,prepare,rail,addFile,focusInput}){
     const dialog=$("agentChat"),pane=$("sourcePreview"),lines=$("sourceLines"),view=$("docView");
     const actions=pane.querySelector(".sourceActions"),back=$("docBack"),expand=$("docExpand");
@@ -258,7 +271,26 @@
       const {path,start,end,revision}=preview;
       addFile(start?{path,start,end,revision}:path);
     };
+    const run=$("docRun");
+    function runnable(){
+      return file?.kind==="html"&&!file.folder&&
+        /^outputs\/agent-artifacts\/[a-z0-9][a-z0-9-]{0,79}\/[a-zA-Z0-9_.-]+\.html$/.test(file.path);
+    }
+    function artifactMode(active){
+      run.hidden=!runnable();
+      run.setAttribute("aria-pressed",String(active));
+      if(!run.hidden)$("docInfo").textContent=active?"Đang chạy":"Artifact";
+      if(!active&&view.querySelector(".docInteractive"))view.replaceChildren();
+    }
+    run.onclick=()=>{
+      if(!runnable()||run.hidden||run.getAttribute("aria-pressed")==="true")return;
+      artifactMode(true);
+      $("docSource").setAttribute("aria-pressed","false");$("docRead").setAttribute("aria-pressed","false");
+      view.hidden=false;actions.hidden=lines.hidden=true;
+      view.replaceChildren(interactivePreview(file.text,file.path));
+    };
     function code(){
+      artifactMode(false);
       if(!lines.hidden)return;
       const {path,revision,text}=file;
       const {selection,mention}=entry;
@@ -296,6 +328,7 @@
       }
     }
     function read(){
+      artifactMode(false);
       actions.hidden=lines.hidden=true;
       view.hidden=false;
       $("docSource").setAttribute("aria-pressed","false");$("docRead").setAttribute("aria-pressed","true");
@@ -441,5 +474,5 @@
     }
     return {close,dismiss,source,get mention(){return preview?.mention}};
   }
-  window.chatDocuments={init,htmlPreview};
+  window.chatDocuments={init,htmlPreview,interactivePreview};
 })();

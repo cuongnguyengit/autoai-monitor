@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="vi"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Artifact · AutoAI Monitor</title>
+<style>body{font:15px system-ui,sans-serif;padding:1em}</style>
+</head><body>Đang mở bản tương tác…
+<script>
+"use strict";
+// A fresh sandbox for each run. Only the parent dashboard can supply the initial file.
+function mount(event){
+  if(parent===window||event.source!==parent||event.origin!==new URL(location.href).origin)return;
+  const html=event.data?.artifact;
+  if(typeof html!=="string"||html.length>1048576||new TextEncoder().encode(html).length>1048576)return;
+  removeEventListener("message",mount);
+  const page=new DOMParser().parseFromString(html,"text/html");
+  for(const tag of page.querySelectorAll("base,iframe,frame,frameset,object,embed,link,meta[http-equiv],portal"))tag.remove();
+  const scripts=[];
+  for(const tag of page.querySelectorAll("script")){
+    const type=(tag.getAttribute("type")||"").trim().toLowerCase();
+    if(type==="application/json")continue;
+    if(!tag.hasAttribute("src")&&["","module","text/javascript","application/javascript"].includes(type)){
+      scripts.push([type,tag.textContent]);
+    }
+    tag.remove();
+  }
+  for(const tag of page.querySelectorAll("a,area"))tag.removeAttribute("href");
+  for(const tag of page.querySelectorAll("*")){
+    for(const {name} of [...tag.attributes])if(/^on/i.test(name))tag.removeAttribute(name);
+  }
+  document.replaceChild(document.importNode(page.documentElement,true),document.documentElement);
+  for(const [type,text] of scripts){
+    const script=document.createElement("script");
+    script.type=type||"text/javascript";script.textContent=text;document.body.append(script);
+  }
+  document.dispatchEvent(new Event("DOMContentLoaded"));
+}
+addEventListener("message",mount);
+</script>
+</body></html>

@@ -33,7 +33,7 @@ def package_files(root: Path) -> dict[str, bytes]:
     for source in package.glob("*.py"):
         if not source.name.startswith((".", "test_")) and not source.name.endswith("_test.py") and source.name != "tests.py":
             paths.append(source)
-    for folder in (package / "web", root / "LICENSES", package / "LICENSES"):
+    for folder in (package / "web", package / "integration", root / "LICENSES", package / "LICENSES"):
         for source in folder.rglob("*"):
             if any(p.startswith(".") or p in {"tests", "__pycache__", "node_modules"} for p in source.relative_to(folder).parts):
                 continue
@@ -84,7 +84,7 @@ Version: {match[1]}
 Architecture: all
 Maintainer: AutoAI Monitor <45245565+cuongnguyengit@users.noreply.github.com>
 Depends: python3 (>= 3.11)
-Suggests: python3-pip
+Suggests: python3-pip, nodejs, npm
 Installed-Size: {installed_size}
 Homepage: https://github.com/cuongnguyengit/autoai-monitor
 Description: Local session dashboard for Codex and Claude Code

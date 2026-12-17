@@ -14,6 +14,10 @@ from .full_access import OtpGate, OtpError
 _ISSUER = "AutoAI Monitor"
 _ACCENT, _INK, _MUTED = "#5145cf", "#1b2036", "#525b75"
 _ERROR = "Không thể thiết lập OTP. Hãy đóng cửa sổ rồi thử lại trên máy nguồn."
+NO_TK = ("Python trên máy này thiếu Tkinter. Mở trình cài Python cho Windows, "
+         "chọn Modify và bật Tcl/Tk and IDLE, rồi mở lại Monitor.")
+NO_DISPLAY = ("Không mở được giao diện Tk. Hãy chạy Monitor trong phiên đăng nhập Windows "
+              "có màn hình và kiểm tra thành phần Tcl/Tk của Python.")
 
 
 def _draw(canvas, name, secret, width):
@@ -40,18 +44,18 @@ def _draw(canvas, name, secret, width):
                 start = None
 
 
-def enroll(root: Path) -> None:
+def enroll(root: Path, *, ready=None) -> None:
     """Show the wizard on the source PC. Only OtpGate may commit a verified key."""
     try:
         import tkinter as tk
     except ImportError:
-        raise OtpError("Cần Python có Tkinter để mở cửa sổ thiết lập OTP trên máy nguồn.") from None
+        raise OtpError(NO_TK) from None
     gate = OtpGate(root)
     name = root.name or "Workspace"
     try:
         win = tk.Tk()
     except tk.TclError:
-        raise OtpError("Hãy mở thiết lập OTP từ màn hình máy nguồn có giao diện đồ họa.") from None
+        raise OtpError(NO_DISPLAY) from None
     win.withdraw()
     win.title("Thiết lập OTP · " + _ISSUER)
     win.configure(bg="white")
@@ -199,6 +203,8 @@ def enroll(root: Path) -> None:
     cancel.pack(side="right")
     center()
     win.deiconify()
+    if ready is not None:
+        win.after_idle(ready)
     try:
         win.mainloop()
     finally:

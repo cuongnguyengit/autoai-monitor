@@ -21,11 +21,11 @@ ASSETS = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascri
           **{"/"+name: (name, kind) for kind, names in (
               ("text/javascript", ("attachments.js", "controls.js", "outputs.js", "diagram.js", "mermaid.min.js", "theme.js",
                                    "map-layout.js", "map-details.js", "session-tree.js", "projects.js", "lineage.js",
-                                   "manual-tree.js", "documents.js")),
+                                   "manual-tree.js", "documents.js", "artifacts.js", "artifact-editor.min.js")),
               ("text/css", ("attachments.css", "controls.css", "outputs.css", "theme.css", "session-tree.css", "map-details.css",
-                            "projects.css", "lineage.css", "documents.css")),
-              ("text/html", ("diagram.html",)),
-              ("text/plain", ("mermaid-license.txt",)))
+                            "projects.css", "lineage.css", "documents.css", "artifacts.css")),
+              ("text/html", ("diagram.html", "artifact.html")),
+              ("text/plain", ("mermaid-license.txt", "artifact-editor-license.txt")))
              for name in names},
           "/map.svg": ("map.svg", "image/svg+xml"),
           "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"),
@@ -142,15 +142,16 @@ class Handler(BaseHTTPRequestHandler):
         try:
             self.connection.settimeout(20)
             length = int(self.headers.get("Content-Length", "0"))
-            # Accept larger requests only for a single upload chunk.
+            page_save = self.path == "/api/chat" and self.headers.get("X-AutoAI-Artifact") == "save"
             chunk = self.path == "/api/chat" and self.headers.get("X-AutoAI-Upload") == "chunk"
-            limit = 1024 * 1024 + 1024 if chunk else 96 * 1024
+            limit = 2 * 1024 * 1024 if page_save else 1024 * 1024 + 1024 if chunk else 96 * 1024
             if not 0 < length <= limit:
                 return self.reject_post(413)
             request = _browser_fields(json.loads(self.rfile.read(length).decode("utf-8")), reject=True)
             if not isinstance(request, dict):
                 return self.reply(400, {})
-            if chunk != (request.get("action") == "uploadChunk"):
+            if (page_save != (request.get("action") == "artifactSave")
+                    or chunk != (request.get("action") == "uploadChunk")):
                 return self.reply(400, {})
             if projects:
                 if request.get("action") != "projects":
@@ -194,7 +195,12 @@ class Handler(BaseHTTPRequestHandler):
         # The renderer is an opaque sandbox. Only its static scripts may be embedded there.
         renderer = self.path in ("/diagram.js", "/mermaid.min.js")
         self.send_header("Cross-Origin-Resource-Policy", "cross-origin" if renderer else "same-origin")
-        if self.path == "/diagram.html":
+        if self.path == "/artifact.html":
+            # The isolated reader is opt-in and receives only one document, never a Chat cookie.
+            policy = ("sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; "
+                      "style-src 'unsafe-inline'; img-src data:; font-src data:; "
+                      "base-uri 'none'; form-action 'none'; frame-ancestors 'self'")
+        elif self.path == "/diagram.html":
             policy = ("sandbox allow-scripts; default-src 'none'; script-src 'self'; "
                       "style-src 'unsafe-inline'; img-src data:; base-uri 'none'; frame-ancestors 'self'")
         else:
@@ -220,6 +226,11 @@ class Handler(BaseHTTPRequestHandler):
             if route.path == "/api/sessions":
                 info = store.overview()
                 info["chatEnabled"] = bool(getattr(self.server, "chat", None))
+                if info["chatEnabled"]:
+                    from .artifact_setup import installed, port_for
+                    info["artifacts"] = installed(store.root)
+                    if info["artifacts"]:
+                        info["artifactPort"] = port_for(store.root)
                 info["canEditProjects"] = bool(info.get("projects") is not None and
                                                (isinstance(store, Store) or info["chatEnabled"]))
                 if isinstance(store, Store):

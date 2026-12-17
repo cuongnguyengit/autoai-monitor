@@ -9,6 +9,15 @@
   };
 
   function link(label, raw) {
+    const live=window.monitorArtifacts?.idFor?.(raw);
+    if(live){
+      const button=make("button","md-local-file",label||"Mở artifact");
+      button.type="button";button.dataset.ext="live";button.title="Mở trong thư viện Artifacts";
+      button.onclick=()=>{if(window.monitorArtifacts.idFor(raw)===live)window.monitorArtifacts.open(live)};
+      return button;
+    }
+    // A pasted link for another workspace must not open an unrelated daemon.
+    if(/^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?\/a\/art_/i.test(raw))return null;
     if (!/^https?:\/\//i.test(raw) || /[\s\\\x00-\x1f\x7f]/.test(raw)) return null;
     let url;
     try { url = new URL(raw); } catch { return null; }
@@ -508,6 +517,7 @@
     try{
       const r=await fetch("/api/chat",{method:"POST",cache:"no-store",redirect:"error",
         headers:{"Content-Type":"application/json","X-AutoAI-Chat":"1",
+          ...(request.action==="artifactSave"?{"X-AutoAI-Artifact":"save"}:{}),
           ...(request.action==="uploadChunk"?{"X-AutoAI-Upload":"chunk"}:{})},
         body:JSON.stringify(request),signal:abort.signal});
       const data=await r.json();
@@ -691,6 +701,8 @@
     if(projectMove)projectMove.hidden=!s.id||!window.projectUI?.move;
     $("agentTasks").hidden=!(s.id&&s.capable);
     controls.paint(s,busy||!!s.pending);
+    window.monitorArtifacts?.syncChat(s.artifactWorkspace);
+    $("artPermissionHint").hidden=!s.ready||!window.monitorArtifacts?.available()||!/^[/\$]artifact(?:\s|$)/i.test(box.value.trimStart());
     $("chatStart").hidden=!!s.id||busy||!s.ready||!$("chatTemporary").hidden;
     $("olderChat").hidden=!s.before;
     $("olderChat").disabled=s.loading;
@@ -751,6 +763,8 @@
       if(s!==current||s.pending||s.rid)return;
       s.preview=!!data.filePreview;
       s.canUpload=data.uploads===true;
+      s.artifactWorkspace=data.artifacts===true;
+      window.monitorArtifacts?.syncChat(s.artifactWorkspace);
       s.capable=!!data.controls;
       if(!before&&data.recent&&!data.job)outputs.render(data.recent);
       if(!s.id){
@@ -914,6 +928,18 @@
       }
       if(!input.text)input.text="Hãy đọc và mô tả các tệp đính kèm.";
     }
+    if(/^[/\$]artifacts?(?:\s|$)/i.test(input.text)&&!window.monitorArtifacts?.available()){
+      if(queued){s.queued=queued;pauseQueue(s)}
+      if(!$("chatArtSetup").hidden)window.monitorArtifacts?.setup();
+      else warn("Thư viện chưa sẵn sàng cho phiên này. Hãy mở một phiên mới tại thư mục dự án.",false);
+      return;
+    }
+    if(!queued&&/^\/artifacts$/i.test(input.text)){
+      box.value="";resize();paint(s);window.monitorArtifacts.open();return;
+    }
+    if(/^[/\$]artifact$/i.test(input.text)){
+      warn("Hãy mô tả artifact bạn muốn tạo sau tên lệnh.",false);return;
+    }
     if(input.options?.permission==="full"&&(queued||s.rid)){
       if(s.rid&&!input.text)return poll(s,true);
       warn("Lượt toàn quyền không được xếp hàng.",false);return;
@@ -1061,6 +1087,12 @@
         ["resume","Mở phiên khác","rail",()=>{closeSource();rail(true);$("railQuery").focus()}],
         ["find","Tìm trong hội thoại","search",()=>find(true)],
         ["file","Chọn file từ project","file",()=>menuOpen("files")],
+        ...(window.monitorArtifacts?.available() ? [
+          ["artifact","Tạo hoặc sửa với Agent · chọn quyền Cho sửa","skill",()=>composeArtifact()],
+          ["artifacts","Mở thư viện · xem và chỉnh sửa","artifact",()=>window.monitorArtifacts.open()]
+        ] : !$("chatArtSetup").hidden ? [
+          ["artifacts","Cách cài Open Artifacts","artifact",()=>window.monitorArtifacts.setup()]
+        ] : []),
         ["model","Model và mức suy luận","agent",()=>$("chatModel").click()],
         ["permissions","Quyền của Agent","eye",()=>$("chatPermission").click()],
         ...(current.id&&current.capable?[["agents","Quản lý Agent phụ","agent",()=>outputs.agents()]]:[]),
@@ -1203,6 +1235,17 @@
   }
   $("welcomeLogo").innerHTML=icon("agent",34);
   $("newChat").onclick=$("chatPlus").onclick=$("chatCreate").onclick=()=>open(null);
+  $("artPermissionHint").onclick=()=>$("chatPermission").click();
+  function composeArtifact(id){
+    if(!dialog.open||current?.reason)open(null);
+    if(!current||current.pending||current.confirming)return;
+    if(mobile.matches)rail(false);
+    closePicker();closeSource();
+    const draft=box.value.trimStart().replace(/^[/\$]artifact(?:\s+|$)/i,"");
+    box.value="/artifact "+(id?"Cập nhật open-artifacts://artifact/"+id+" — ":"")+draft;
+    paint(current);resize();focusInput();
+  }
+  window.monitorArtifacts?.init({api,compose:composeArtifact});
   $("showRail").onclick=()=>{closeSource();rail(true);threads();if(running)update()};
   $("chatScrim").onclick=$("hideRail").onclick=()=>{rail(false);$("showRail").focus()};
   $("railQuery").oninput=threads;

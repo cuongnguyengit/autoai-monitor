@@ -18,6 +18,7 @@
   <link rel="stylesheet" href="/attachments.css">
   <link rel="stylesheet" href="/outputs.css">
   <link rel="stylesheet" href="/documents.css">
+  <link rel="stylesheet" href="/artifacts.css">
   <link rel="stylesheet" href="/theme.css">
   <link rel="stylesheet" href="/session-tree.css">
   <link rel="stylesheet" href="/map-details.css">
@@ -29,6 +30,7 @@
   <script defer src="/map-layout.js"></script>
   <script defer src="/map-details.js"></script>
   <script defer src="/session-tree.js"></script>
+  <script defer src="/artifacts.js"></script>
   <script defer src="/app.js"></script>
   <script defer src="/controls.js"></script>
   <script defer src="/outputs.js"></script>
@@ -74,6 +76,8 @@
         <span id="source"><span id="sourceIcon" data-i="device"></span><b id="sourceName">AutoAI</b></span>
         <span id="updated">Đang kết nối…</span>
         <button id="newChat" hidden aria-haspopup="dialog">＋ Phiên mới</button>
+        <button id="openArtifacts" hidden aria-haspopup="dialog" title="Thư viện Artifacts" aria-label="Thư viện Artifacts"><span data-i="artifact"></span><span>Artifacts</span></button>
+        <button id="setupArtifacts" hidden aria-haspopup="dialog" title="Cách cài Open Artifacts" aria-label="Cách cài Open Artifacts"><span data-i="artifact"></span><span>Cài Artifacts</span></button>
         <button class="push" id="install" aria-label="Cài ứng dụng" title="Cài ứng dụng" aria-haspopup="dialog"><span data-i="install"></span>Cài ứng dụng</button>
       </div>
       <div id="connection" role="status" hidden>
@@ -162,6 +166,57 @@
     <div id="projectError" role="alert" hidden></div>
     <div id="projectFooter"></div>
   </dialog>
+  <dialog id="artifactSetup" aria-labelledby="artSetupTitle">
+    <div class="artTop">
+      <span class="artMark" data-i="artifact"></span>
+      <div class="artName"><h2 id="artSetupTitle">Cài Open Artifacts</h2><span>Thư viện cho dự án này</span></div>
+      <button id="artSetupClose" class="icon" data-i="close" aria-label="Đóng hướng dẫn"></button>
+    </div>
+    <div class="artInstructions">
+      <p>Cần Node.js 22.18+ và npm. Trình cài thêm skill và MCP Open Artifacts cho Codex và Claude Code trong dự án này. Bộ đọc tệp cần Python 3.11+ có pip.</p>
+      <p>Dừng Monitor bằng <kbd>Ctrl+C</kbd>. Mở terminal tại thư mục dự án rồi chạy lại theo cách bạn đang dùng.</p>
+      <label for="artLauncher">Cách chạy Monitor</label>
+      <select id="artLauncher">
+        <option value="npx">npx</option>
+        <option value="debian">Lệnh autoai-monitor</option>
+        <option value="pyz">Gói Python trong dự án</option>
+        <option value="source">Mã nguồn Python</option>
+      </select>
+      <div class="artCommand">
+        <code id="artSetupCommand"></code>
+        <button class="icon" id="artCopyCommand" data-i="copy" title="Sao chép lệnh" aria-label="Sao chép lệnh"></button>
+      </div>
+      <div id="artCopyState" role="status"></div>
+      <small>Dùng <code>--setup</code> để cài cả bộ đọc tệp. Sau khi cài, mở lại các CLI và xác nhận dự án cùng MCP nếu được hỏi. Trên Windows, bấm <b>Thiết lập OTP</b> trên dashboard hoặc chạy riêng <code>--setup-otp</code>. Mã QR chỉ hiện trong cửa sổ Windows.</small>
+    </div>
+  </dialog>
+  <dialog id="artifactLibrary" aria-labelledby="artTitle">
+    <div class="artTop">
+      <button id="artBack" class="icon" data-i="left" title="Thư viện" aria-label="Thư viện" hidden></button>
+      <span class="artMark" data-i="artifact"></span>
+      <div class="artName"><h2 id="artTitle">Artifacts</h2><span id="artSubtitle">Thư viện dự án</span></div>
+      <button id="artRefresh" class="icon" data-i="refresh" aria-label="Tải bản mới" title="Tải bản mới"></button>
+      <a id="artNative" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" hidden>Mở trên PC ↗</a>
+      <button id="artClose" class="icon" data-i="close" aria-label="Đóng Artifacts" title="Đóng"></button>
+    </div>
+    <div id="artBar" hidden>
+      <div class="artGroup">
+        <button id="artPreview" aria-pressed="true">Xem</button>
+        <button id="artEdit" aria-pressed="false">Sửa mã</button>
+        <button id="artSplit" aria-pressed="false">Chia đôi</button>
+      </div>
+      <button id="artRun"><span data-i="play"></span>Chạy thử</button>
+      <button id="artSave" class="artPrimary push" disabled>Lưu</button>
+    </div>
+    <div id="artNotice" role="status" hidden></div>
+    <div id="artList"></div>
+    <div id="artDesk" hidden><div id="artEditor" hidden></div><div id="artView"></div></div>
+    <div class="artBottom">
+      <select id="artTabs" aria-label="Trang tài liệu" hidden></select>
+      <span id="artState" role="status"></span>
+      <button id="artAsk" class="artPrimary push"><span data-i="chat"></span><span id="artAskLabel">Tạo với Agent</span></button>
+    </div>
+  </dialog>
   <dialog id="agentChat" aria-labelledby="chatTitle">
     <button id="chatScrim" hidden aria-label="Đóng danh sách phiên"></button>
     <nav id="chatRail" aria-label="Danh sách phiên chat">
@@ -169,7 +224,11 @@
         <button id="hideRail" class="icon push" aria-label="Thu gọn danh sách" title="Thu gọn danh sách" data-i="rail"></button>
       </div>
       <div class="railTools">
-        <button id="chatCreate"><span data-i="plus"></span>Phiên mới</button>
+        <div class="artRailActions">
+          <button id="chatCreate"><span data-i="plus"></span>Phiên mới</button>
+          <button id="chatArtifacts" hidden title="Thư viện Artifacts" aria-label="Thư viện Artifacts" aria-haspopup="dialog" data-i="artifact"></button>
+          <button id="chatArtSetup" hidden title="Cách cài Open Artifacts" aria-label="Cách cài Open Artifacts" aria-haspopup="dialog" data-i="artifact"></button>
+        </div>
         <div class="projectControls" id="chatProjects" hidden>
           <button class="projectFilter" id="chatProjectFilter" aria-haspopup="dialog"></button>
           <button class="projectIcon" id="chatProjectMove" title="Chuyển phiên đang mở" aria-label="Chuyển phiên đang mở" data-i="folder" hidden></button>
@@ -192,6 +251,7 @@
       <div id="docTools" hidden>
         <div class="docTabs" role="group" aria-label="Chế độ xem">
           <button id="docRead" aria-pressed="true">Bản xem</button>
+            <button id="docRun" aria-pressed="false" title="Chạy JavaScript của artifact trong khung cách ly" hidden>Chạy thử</button>
           <button id="docSource" aria-pressed="false">Mã nguồn</button>
         </div>
         <span id="docInfo"></span>
@@ -269,6 +329,7 @@
           <small id="fileHelp"></small>
         </div>
         <div id="composer">
+          <button id="artPermissionHint" hidden>Để Agent lưu vào thư viện, chọn quyền <b>Cho sửa</b>.</button>
           <div id="uploadNotice" hidden><span role="status"></span><button class="icon" data-i="close" aria-label="Ẩn thông báo tệp"></button></div>
           <div id="allPicks">
             <div id="uploadList" role="list" aria-label="Tệp từ thiết bị"></div>

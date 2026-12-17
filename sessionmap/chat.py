@@ -8,12 +8,15 @@ import shutil
 import threading
 import time
 from pathlib import Path
-from . import chat_events
+from . import chat_events, artifact_setup
 from . import chat_uploads
 from .full_access import FolderWindows, OtpError, OtpGate, UnlockWindows
 
 from .conversation import history, _display
 from .index import UUID
+
+_ARTIFACT_REQUEST = re.compile(r"^[/\$]artifact(?:\s|$)", re.I)
+
 
 def executables(account_launcher=False):
     # On Windows launch a native executable. Do not interpolate prompts into a .cmd wrapper.
@@ -240,6 +243,9 @@ class Chat:
 
     def _dispatch(self, req):
         action = req.get("action")
+        if action in ("artifacts", "artifactRead", "artifactSave"):
+            from .artifact_library import dispatch
+            return dispatch(self.store.root, req)
         if action in chat_uploads.ACTIONS:
             return self.uploads.dispatch(req)
         if action == "projects":
@@ -264,7 +270,9 @@ class Chat:
                 self.folders.revoke(req.get("_unlockOrigin"), req.get("_unlockFolderCookie"))
                 return {"folderSeconds": 0}
             if action == "info":
-                return {"filePreview": True, "uploads": True, "controls": True, "providers": [k for k, path in self.programs.items() if path],
+                return {"filePreview": True, "uploads": True, "controls": True,
+                        "artifacts": artifact_setup.installed(self.store.root),
+                        "providers": [k for k, path in self.programs.items() if path],
                         "running": [{k:j[k] for k in ("requestId", "session", "provider")}
                                     for j in self.jobs.values() if not j["finished"]]}
             if action == "agents":
@@ -369,7 +377,8 @@ class Chat:
                 job = self._active(uid)
                 current = self._view(job) if job else None
             data = {"session": uid, "provider": provider, "revision": rev, "reason": reason, "job": current,
-                    "filePreview": True, "uploads": True, "controls": True}
+                    "filePreview": True, "uploads": True, "controls": True,
+                    "artifacts": cwd == self.store.root.resolve() and artifact_setup.installed(cwd)}
             if not before and req.get("revision") == rev:
                 return data
             data.update(history(provider, list(paths), before=before, limit=36))
@@ -409,6 +418,12 @@ class Chat:
             if uid is not None or options["permission"] != "read":
                 raise ChatError("Agent phụ chỉ nhận nhiệm vụ mới ở chế độ chỉ đọc.")
             self._source(_id(parent))
+        artifact = bool(_ARTIFACT_REQUEST.match(prompt.strip()))
+        if artifact:
+            if cwd != self.store.root.resolve() or not artifact_setup.installed(cwd):
+                raise ChatError("Hãy chạy --setup-artifacts và mở phiên tại gốc dự án.")
+            if options["permission"] not in ("edit", "full"):
+                raise ChatError("Để chỉnh artifact, hãy chọn quyền Cho sửa.")
         attachment = ""
         if req.get("files"):
             from .chat_files import context
@@ -499,6 +514,14 @@ class Chat:
                 kwargs["images"] = pictures
             if grant is not None:
                 kwargs["grant"] = grant
+            if _ARTIFACT_REQUEST.match(prompt):
+                # Only a literal user command enables the project integration.
+                # Never read a guide from the untrusted working directory.
+                attachment = artifact_setup.resource("artifact/SKILL.md").decode() + "\n" + attachment
+                if provider == "codex":
+                    kwargs["artifact"] = True
+                else:
+                    attachment += "\nClaude trong Monitor dùng safe mode. Dùng scripts/call.mjs như trên và giữ duyệt lệnh.\n"
             if attachment:
                 prompt += "\n\n<autoai_read_only_files>\n" + attachment + "\n</autoai_read_only_files>"
             self.runner(provider, self.programs[provider], cwd, self.homes[provider], job["session"],

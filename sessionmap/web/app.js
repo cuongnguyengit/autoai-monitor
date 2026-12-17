@@ -83,6 +83,7 @@ function syncTime(){
 }
 function overview(data){
   $("newChat").hidden=$("chatHelp").hidden=!data.chatEnabled;
+  window.monitorArtifacts?.sync(data);
   if($("openChat"))$("openChat").hidden=!data.chatEnabled||!!trace?.summary.orphan;
   document.title=`${data.scope} · AutoAI Monitor`;
   online=true;

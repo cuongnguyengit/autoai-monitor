@@ -46,6 +46,96 @@
   let api, warn, host, sheet, modelButton, permissionButton, active, activeKey, menu, serial = 0;
   let until=0, statusTicket=0, countdown, timedAvailable=false, locking=false;
   const remaining=()=>Math.max(0,Math.ceil((until-Date.now())/1000));
+  const otpPlatform="OTP cho Toàn quyền hiện chỉ hỗ trợ Windows. Cần Python có Tcl/Tk để mở cửa sổ quét mã.";
+  const otpLocal=()=>["127.0.0.1","localhost"].includes(location.hostname);
+
+  function otpEntries() {
+    const create=byId("newChat"),find=byId("chatFind");
+    for(const [id,anchor] of [["monitorOtp",create],["chatOtp",find]]){
+      if(!anchor)continue;
+      const entry=button("otpEntry","",()=>enrollment());
+      entry.id=id;
+      entry.title="Thiết lập OTP cho dự án này";
+      entry.setAttribute("aria-label",entry.title);
+      entry.setAttribute("aria-haspopup","dialog");
+      const label=el("span");
+      label.append(el("span","otpEntryLong","Thiết lập "),"OTP");
+      entry.append(icon("full"),label);
+      if(anchor===create){
+        const sync=()=>{entry.hidden=create.hidden};
+        new MutationObserver(sync).observe(create,{attributes:true,attributeFilter:["hidden"]});
+        sync();
+        create.after(entry);
+      }else find.before(entry);
+    }
+  }
+
+  // The browser gets only status. The QR, secret and first code stay in the Windows wizard.
+  function enrollment(onDone) {
+    const dialog=el("dialog","otpGuide"),title=el("h2","","Thiết lập OTP");
+    title.id="otpGuideTitle";
+    dialog.setAttribute("aria-labelledby",title.id);
+    const note=el("p","otpGuideStatus");
+    note.setAttribute("role","status");
+    const actions=el("div","otpGuideActions");
+    const dismiss=button("","Đóng",()=>dialog.close());
+    const launch=button("otpGuidePrimary","Mở cửa sổ thiết lập",()=>update(true));
+    const retry=button("","Kiểm tra lại",()=>update(false));
+    actions.append(dismiss,retry,launch);
+    dialog.append(title,el("p","","OTP xác nhận quyền truy cập của Agent cho riêng dự án này. "
+      +"Cài OTP không tự bật Toàn quyền."),note,actions);
+    let timer,waitingUntil=0,confirmed=false;
+    dialog.onkeydown=e=>e.stopPropagation();
+    dialog.onclose=()=>{
+      clearTimeout(timer);
+      dialog.remove();
+      if(confirmed)onDone?.();
+    };
+    document.body.append(dialog);
+    launch.hidden=retry.hidden=true;
+    dialog.showModal();
+    update(false);
+
+    async function update(start) {
+      clearTimeout(timer);
+      launch.disabled=retry.disabled=true;
+      if(start||!waitingUntil)note.textContent=start?"Đang mở cửa sổ trên Windows…":"Đang kiểm tra OTP…";
+      try{
+        const result=await api({action:start?"setupOtp":"otpStatus"});
+        if(!dialog.open)return;
+        if(result.configured){
+          confirmed=true;
+          title.textContent="Đã thiết lập OTP";
+          note.textContent="Khi cần, chọn Toàn quyền trong thanh soạn tin. Hãy dùng mã mới từ ứng dụng xác thực khi gửi.";
+          launch.hidden=retry.hidden=true;
+        }else if(!start&&!result.available){
+          note.textContent=otpPlatform;
+          launch.hidden=retry.hidden=true;
+        }else if(!otpLocal()){
+          note.textContent="Hãy mở Monitor trên máy Windows đang chạy Chat để thiết lập OTP.";
+          launch.hidden=true;
+          retry.hidden=false;
+        }else{
+          if(start&&!result.opened)throw Error("Chưa mở được cửa sổ thiết lập OTP trên Windows.");
+          if(start)waitingUntil=Date.now()+300000;
+          const waiting=waitingUntil>Date.now();
+          launch.hidden=false;
+          retry.hidden=!waiting;
+          launch.textContent=waiting?"Mở lại cửa sổ":"Mở cửa sổ thiết lập";
+          note.textContent=waiting
+            ?"Trong cửa sổ AutoAI Monitor trên Windows, bấm Tạo mã QR. Quét bằng ứng dụng xác thực rồi nhập 6 số trong cửa sổ đó."
+            :waitingUntil?"Đã hết 5 phút thiết lập. Mở lại cửa sổ để tạo mã mới."
+            :"Chuẩn bị ứng dụng xác thực trên điện thoại. Mã QR chỉ hiển thị trong cửa sổ riêng trên máy Windows này.";
+          if(waiting)timer=setTimeout(()=>update(false),2500);
+        }
+      }catch(error){
+        if(!dialog.open)return;
+        waitingUntil=0;
+        note.textContent=error.message;
+        retry.hidden=false;
+      }finally{launch.disabled=retry.disabled=false}
+    }
+  }
 
   function timeLeft(){
     const minutes=Math.ceil(remaining()/60),hours=Math.floor(minutes/60);
@@ -188,6 +278,7 @@
     ({api, warn} = handlers);
     if (host) return;
     host = byId("agentChat");
+    otpEntries();
     byId("revokeUnlock").onclick=lockNow;
     document.addEventListener("visibilitychange",()=>{if(!document.hidden)checkUnlock()});
     sheet = el("dialog", "cc-sheet");
@@ -325,19 +416,13 @@
             ?"Đã xác thực trên trình duyệt này. Còn "+timeLeft()+"."
             :timedAvailable?"Khi gửi, nhập OTP cho một lượt hoặc chọn 4, 6, 8 giờ.":"Bạn sẽ nhập OTP khi bấm gửi."));
         }else if(!status.available){
-          setup.replaceChildren(el("p","cc-note","Máy nguồn chưa hỗ trợ xác nhận OTP."));
+          setup.replaceChildren(el("p","cc-note",otpPlatform));
         }else{
-          const local=["127.0.0.1","localhost"].includes(location.hostname);
+          const local=otpLocal();
           const note=el("p","cc-note",local?"Ghép nối ứng dụng xác thực trên điện thoại với PC này."
-            :"Thiết lập lần đầu trên PC chạy Chat. Mở Monitor cục bộ → Chỉ đọc → Toàn quyền → Thiết lập OTP.");
+            :"Mở Monitor trên máy Windows đang chạy Chat rồi bấm Thiết lập OTP.");
           setup.replaceChildren(note);
-          if(local)setup.append(button("cc-secondary","Thiết lập OTP",async()=>{
-            try {
-              const result=await api({action:"setupOtp"});
-              if(result.configured)return check();
-              note.textContent="Mở cửa sổ AutoAI trên PC, quét QR rồi bấm Kiểm tra lại.";
-            }catch(e){note.textContent=e.message}
-          }));
+          if(local)setup.append(button("cc-secondary","Thiết lập OTP",()=>enrollment(check)));
           setup.append(button("cc-secondary","Kiểm tra lại",check));
         }
         place();
