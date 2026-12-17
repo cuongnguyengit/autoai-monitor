@@ -1,0 +1,17 @@
+AutoAI Monitor includes the following third-party components.
+
+Mermaid
+Copyright (c) 2014 - 2022 Knut Sveidqvist
+MIT License in sessionmap/web/mermaid-license.txt.
+The original distribution in sessionmap/web/mermaid.min.js retains its
+bundled license information, including notices for DOMPurify, Lodash,
+regenerator-runtime and Cytoscape.
+
+DOMPurify
+Copyright (c) Cure53 and other contributors
+Apache License 2.0 (see Apache-2.0.txt) or Mozilla Public License 2.0
+https://github.com/cure53/DOMPurify
+
+QR Code generator library (Python)
+Copyright (c) Project Nayuki
+MIT License and copyright notice retained in sessionmap/_qrcodegen.py.

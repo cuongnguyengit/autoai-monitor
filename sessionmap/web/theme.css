@@ -1,0 +1,140 @@
+/* The native picker keeps keyboard navigation and the iOS sheet. */
+.themeSwitcher{position:relative;cursor:pointer}
+.themeSwitcher svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.themeSwitcher select{position:absolute;inset:0;margin:0;width:100%;height:100%;padding:0;border:0;opacity:0;cursor:pointer;font-size:16px}
+.themeSwitcher:focus-within{outline:2px solid var(--chat-accent,var(--brand));outline-offset:-2px}
+.themeSwitcher:hover{color:var(--brand)}
+.railProject b{min-width:0}
+#railSource{white-space:nowrap}
+@media(max-width:420px){header .slash,header strong{display:none}}
+@media(max-width:320px){header{gap:1px}}
+@media(max-width:285px){header .brand{font-size:0;gap:0}}
+
+/* Monitor */
+:root[data-theme=dark]{
+  --bg:#101620;--panel:#171e2a;--raised:#202a39;--line:#303b4c;
+  --fg:#e6ecf6;--muted:#a7b5c9;--subtle:#bfcbde;
+  --brand:#b3acff;--soft:#2b2a4a;--violet-line:#484674;
+  --codex:#61d4c7;--claude:#ffa677;--tool:#bdacff;
+  --warning:#f6c57a;--danger:#ff9f9e;--scrim:#040811aa;
+  background:var(--bg)
+}
+[data-theme=dark] :where(header,aside,.day,.panel,select){background-color:var(--panel)}
+[data-theme=dark] .mark{background:#6358df}
+[data-theme=dark] .slash{color:#697b95}
+[data-theme=dark] #live,[data-theme=dark] .status{color:#7be0b9;background:#163832}
+[data-theme=dark] #live:not(.off):not(.lost) .dot{box-shadow:0 0 0 3px #225348}
+[data-theme=dark] :is(#live.off,.status.quiet,.count){background:var(--raised);color:var(--subtle)}
+[data-theme=dark] .search,[data-theme=dark] #sessionTitle{border-color:#45526a}
+[data-theme=dark] .search:focus-within,[data-theme=dark] #sessionTitle:focus{border-color:var(--brand);box-shadow:0 0 0 2px var(--soft)}
+[data-theme=dark] :is(.search,#titleEditor) input::placeholder{color:var(--muted)}
+[data-theme=dark] .tabs{background:var(--bg)}
+[data-theme=dark] .tabs button.active{background:#353459;box-shadow:none}
+[data-theme=dark] .day,[data-theme=dark] .session .sub,[data-theme=dark] footer{color:var(--muted)}
+[data-theme=dark] .session:hover{background:var(--raised)}
+[data-theme=dark] .session.active{background:var(--soft);border-color:var(--violet-line)}
+[data-theme=dark] .session .dot{color:#57d4ab}
+[data-theme=dark] :is(#notice,.alert,#connection,#live.lost){color:var(--warning);background:#392e1d;border-color:#68502d}
+[data-theme=dark] #retry{color:var(--warning);border-color:#826637;background:#2a2319}
+[data-theme=dark] :is(.stat small.warning,#updated.stale,#secureHint){color:var(--warning)}
+[data-theme=dark] :is(.status.error,.error,#titleError){color:var(--danger)}
+[data-theme=dark] .status.error{background:#44252b}
+[data-theme=dark] :is(#source,.statlabel,.period span){color:var(--subtle)}
+[data-theme=dark] #periods{border-color:#383e63;background:#1d223b}
+[data-theme=dark] .periodTitle{color:#d4d3ff}
+[data-theme=dark] .period{border-color:#3a4166}
+[data-theme=dark] #newChat{border-color:var(--violet-line)}
+[data-theme=dark] #newChat:hover{background:#393661}
+[data-theme=dark] :is(#openChat,#nativeInstall,#saveTitle){background:var(--brand);color:#19172e}
+[data-theme=dark] :is(#openChat,#nativeInstall,#saveTitle):hover{background:#c9c3ff;color:#19172e}
+[data-theme=dark] :is(#guide,#installation,#titleEditor){background:var(--panel);box-shadow:0 14px 65px #0007;border:1px solid var(--line)}
+[data-theme=dark] :is(#guide,#installation,#titleEditor) p{color:var(--subtle)}
+[data-theme=dark] :is(#guide,#installation,#titleEditor)::backdrop,
+[data-theme=dark] #scrim,[data-theme=dark] #chatScrim{background:var(--scrim)}
+
+/* Map, token chart and timeline */
+[data-theme=dark] .codex{--pale:#153936;--edge:#2c736c}
+[data-theme=dark] .claude{--pale:#412e28;--edge:#8b513c}
+[data-theme=dark] .tool{--pale:#322d4d;--edge:#66578f}
+[data-theme=dark] .duration{background:#344256}
+[data-theme=dark] .tablewrap :is(th,td,tr){border-color:var(--line)}
+[data-theme=dark] .tablewrap th{background:#1c2533}
+[data-theme=dark] .tablewrap tr:hover td{background:var(--raised)}
+[data-theme=dark] #selection{background:var(--soft)}
+@media(max-width:620px){[data-theme=dark] .tablewrap td:nth-child(6){color:var(--subtle)}}
+
+/* Resolve chat.css's system preference even when the user explicitly picks light. */
+[data-theme] #agentChat{color-scheme:inherit;--codex:inherit;--claude:inherit}
+[data-theme=light] #agentChat{
+  --chat-ink:#292927;--chat-muted:#706f6a;--chat-panel:#fff;
+  --chat-rule:#e7e6e2;--chat-accent:#b94b24;--chat-rail:#f8f8f6
+}
+[data-theme=light] #agentChat[data-engine=codex]{--chat-accent:#08756f}
+[data-theme=dark] #agentChat{
+  --chat-panel:#090b0e;--chat-rail:#060709;--chat-raised:#1a2029;--chat-code:#11161d;
+  --chat-ink:#f4f6fa;--chat-muted:#b9c4d4;--chat-rule:#35404e;--chat-border:#65758a;
+  --chat-inline-bg:#273346;--chat-inline-ink:#deedff;
+  --chat-accent:#ffb387;--chat-focus:#a7d5ff;
+  --tint:#161c24;--hover:#252e3a;
+  --accentWash:color-mix(in srgb,var(--chat-panel) 85%,var(--chat-accent));
+  scrollbar-color:var(--chat-border) transparent;
+}
+[data-theme=dark] #agentChat[data-engine=codex]{--chat-accent:#77e2d1}
+[data-theme=dark] #agentChat::backdrop{background:#090b0e}
+[data-theme] #agentChat :is(#chatAction,#useLines,.agentRun,.agentRun:hover){color:var(--chat-panel)}
+[data-theme=dark] #agentChat ::selection{background:#b1d7ff;color:#0a1726}
+[data-theme=dark] #agentChat :is(input,textarea){caret-color:var(--chat-accent)}
+[data-theme=dark] #agentChat :is(input,textarea)::placeholder{opacity:1}
+[data-theme=dark] #agentChat :is(a,summary,button,select,[tabindex="0"]):focus-visible{
+  outline:2px solid var(--chat-focus);outline-offset:-2px
+}
+[data-theme=dark] #agentChat :is(#chatAction,#useLines,.agentRun,.cc-primary):focus-visible{
+  outline-offset:2px;box-shadow:0 0 0 2px var(--chat-panel)
+}
+[data-theme=dark] #agentChat :is(#composer,#filePicker,#jumpChat,#chatCreate,#chatProjectFilter){
+  background:var(--chat-raised);border-color:var(--chat-border)
+}
+[data-theme=dark] #agentChat :is(#composer,#filePicker):focus-within{
+  border-color:var(--chat-focus);box-shadow:0 0 0 3px #a7d5ff22
+}
+[data-theme=dark] #agentChat .railSearch{box-shadow:inset 0 0 0 1px var(--chat-border)}
+[data-theme=dark] #agentChat .railSearch:focus-within{box-shadow:inset 0 0 0 2px var(--chat-focus)}
+[data-theme=dark] #agentChat #findBar:focus-within{box-shadow:inset 0 -2px var(--chat-focus)}
+[data-theme=dark] #agentChat .agentBody :is(textarea,select){background:var(--chat-code)}
+[data-theme=dark] #agentChat .agentBody textarea:focus-visible{outline:2px solid var(--chat-focus);outline-offset:-1px}
+[data-theme=dark] #agentChat :is(#engines,#activeChats) button:not([aria-pressed=true]){
+  background:var(--tint);border-color:var(--chat-border)
+}
+[data-theme=dark] #agentChat :is(#chatCreate,#chatProjectFilter,#jumpChat):hover{background:var(--hover)}
+[data-theme=dark] #agentChat :is(#chatAction,#useLines,.agentRun):hover:not(:disabled){filter:brightness(1.09)}
+[data-theme=dark] #agentChat :is(#chatAction,#useLines,.agentRun):disabled{opacity:.6}
+[data-theme=dark] #agentChat :is(#stopChat,.chatActivity .activityError){color:var(--danger)}
+[data-theme=dark] #agentChat #chatHint{background:#302515;color:#ffe3b4}
+[data-theme=dark] #agentChat #chatHint button{color:#ffcd82}
+[data-theme=dark] #agentChat .railItem[aria-current=true]{
+  background:var(--accentWash);box-shadow:inset 3px 0 var(--chat-accent)
+}
+[data-theme=dark] #agentChat .suggestion[aria-selected=true]{background:var(--hover);box-shadow:inset 3px 0 var(--chat-accent)}
+[data-theme=dark] #agentChat :is(.agentPanel,.cc-sheet){box-shadow:0 16px 58px #0008}
+[data-theme=dark] #agentChat .agentPanel::backdrop{background:#0008}
+[data-theme=dark] #agentChat :is(#filePicker,#jumpChat){box-shadow:0 6px 22px #0006}
+[data-theme=dark] #agentChat .railItem .dot{background:#51cb99}
+
+/* Source preview, Markdown and command output share the same code palette. */
+[data-theme=dark] #agentChat #sourceLines{background:var(--chat-code)}
+[data-theme=dark] #agentChat .codeLine.chosen button{box-shadow:inset 3px 0 var(--chat-accent)}
+[data-theme=dark] #agentChat .msgBody.markdown{--md-tint:var(--chat-raised)}
+[data-theme=dark] #agentChat .md-keyword{color:#dbb3ff}
+[data-theme=dark] #agentChat .md-string{color:#89e1b7}
+[data-theme=dark] #agentChat .md-number{color:#ffbf85}
+[data-theme=dark] #agentChat :is(.md-field,.md-fn){color:#98d1ff}
+[data-theme=dark] #agentChat .outTag{background:var(--chat-raised);color:var(--chat-ink)}
+[data-theme=dark] #agentChat .outList pre{background:var(--chat-code);box-shadow:inset 0 0 0 1px var(--chat-rule)}
+[data-theme=dark] #agentChat .md-snippet pre.outDiff{background:var(--chat-code)}
+[data-theme=dark] #chatLog mark{background:#574519;color:#fff2bf}
+[data-theme=dark] #chatLog mark.currentHit{background:#ecab59;color:#291e0a}
+[data-theme=dark] .error .outStatus{color:var(--danger)}
+[data-theme=dark] .outDiff .ins{color:#a0f2c0;background:#113325;box-shadow:inset 3px 0 #60d695}
+[data-theme=dark] .outDiff .del{color:#ffb7b5;background:#411d26;box-shadow:inset 3px 0 #ff8086}
+[data-theme=dark] .outDiff .hunk{color:#b1d8ff;background:#172e47;box-shadow:inset 3px 0 #7ebcff}
+[data-theme=dark] .outDiagram{background:var(--chat-panel)}

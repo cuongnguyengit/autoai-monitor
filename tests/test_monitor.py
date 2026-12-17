@@ -1,17 +1,21 @@
 """End-to-end checks using synthetic, temporary CLI homes only."""
+from base64 import b64encode
+from http.client import HTTPConnection
 import json
 import os
 import re
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 from uuid import UUID
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
-from sessionmap.store import Store
+from sessionmap.store import Store  # noqa: E402
 
 ROOT, CHILD, LEAF = (str(UUID(int=i)) for i in range(1, 4))
 T = 1_700_000_000
@@ -35,7 +39,59 @@ class MonitorTest(unittest.TestCase):
         self.root, self.outside = base / "work", base / "work-other"
         self.codex, self.claude = base / "codex", base / "claude"
         self.root.mkdir()
-        self.store = Store(self.root, self.codex, self.claude)
+        with patch.object(Path, "home", return_value=base):
+            self.store = Store(self.root, self.codex, self.claude)
+
+    def environment(self):
+        # No installed CLI, credentials, or real home directory in the child.
+        base = self.root.parent
+        env = {k: os.environ[k] for k in ("SystemRoot", "WINDIR", "LANG") if k in os.environ}
+        env.update({k: str(base) for k in ("HOME", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "TEMP", "TMP")})
+        return dict(env, PATH=str(self.root), CODEX_HOME=str(self.codex), CLAUDE_CONFIG_DIR=str(self.claude))
+
+    def dashboard(self, *flags):
+        self.codex.mkdir(exist_ok=True)
+        self.claude.mkdir(exist_ok=True)
+        log = self.root.parent / "monitor.log"
+        with log.open("wb") as output:
+            process = subprocess.Popen(
+                [sys.executable, "-I", "-S", "-B", "-X", "utf8", str(REPO / "run_monitor.py"),
+                 "--root", str(self.root), "--port", "0", "--no-open", *flags],
+                cwd=self.root, env=self.environment(), stdin=subprocess.DEVNULL,
+                stdout=output, stderr=subprocess.STDOUT)
+
+        def stop():
+            if process.poll() is None:
+                process.terminate()
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait(timeout=5)
+
+        self.addCleanup(stop)
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline and process.poll() is None:
+            match = re.search(rb"http://127\.0\.0\.1:(\d+)/", log.read_bytes())
+            if match:
+                self.port = int(match[1])
+                return
+            time.sleep(.03)
+        self.fail(log.read_text(encoding="utf-8", errors="replace"))
+
+    def request(self, path, payload=None, *, status=200, **headers):
+        conn = HTTPConnection("127.0.0.1", self.port, timeout=5)
+        try:
+            meta = {"Origin": f"http://127.0.0.1:{self.port}", "Sec-Fetch-Site": "same-origin",
+                    "Content-Type": "application/json", "X-AutoAI-Chat": "1", **headers}
+            body = None if payload is None else json.dumps(payload)
+            conn.request("GET" if body is None else "POST", path, body, meta)
+            response = conn.getresponse()
+            raw = response.read()
+            self.assertEqual(response.status, status, path)
+            return json.loads(raw) if raw and path.startswith("/api/") else raw
+        finally:
+            conn.close()
 
     def caller(self, output):
         cmd = f"$payload = '{MARKER}'; $payload | claude -p --output-format json"
@@ -90,11 +146,57 @@ class MonitorTest(unittest.TestCase):
         run = subprocess.run(
             [sys.executable, "-I", "-S", "-B", "-X", "utf8", str(REPO / "run_monitor.py"),
              "--root", str(self.root), "--check"], cwd=self.root, timeout=15,
-            env=dict(os.environ, CODEX_HOME=str(self.codex), CLAUDE_CONFIG_DIR=str(self.claude)),
+            env=self.environment(),
             capture_output=True, encoding="utf-8")
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertRegex(run.stdout, r"roots:\s*1\b.*unresolved:\s*1\b")
         self.assertNotIn(MARKER, run.stdout + run.stderr)
+
+    def test_dashboard_default_no_chat_and_project_edits(self):
+        self.caller(MARKER)
+        self.dashboard()
+        info = self.request("/api/sessions")
+        self.assertIs(info["chatEnabled"], False)
+        self.request("/api/chat", {"action": "info"}, status=404)
+        self.assertTrue(self.request("/projects.js"))
+        create = dict(action="projects", op="create", version=info["projects"]["version"],
+                      name="Example project", sessions=[ROOT])
+        self.request("/api/projects", create, Origin="https://other.invalid", status=403)
+        created = self.request("/api/projects", create)
+        self.assertEqual(self.request("/api/sessions")["projects"]["assigned"][ROOT], created["changedId"])
+        self.assertEqual(list(self.root.iterdir()), [])
+
+    def test_opt_in_chat_text_upload_and_drop(self):
+        self.dashboard("--chat")
+        self.assertIs(self.request("/api/sessions")["chatEnabled"], True)
+        for asset in ("/chat.js", "/attachments.js", "/attachments.css"):
+            self.assertTrue(self.request(asset), asset)
+        endpoint = "/api/chat"
+        self.request(endpoint, {"action": "info"}, Origin="https://other.invalid", status=403)
+        info = self.request(endpoint, {"action": "info"})
+        self.assertTrue(info["uploads"])
+        self.assertEqual(info["providers"], [])
+        text = ("Ghi chú\n" + MARKER).encode()
+        start = dict(action="uploadStart", name="example.txt", size=len(text))
+        key = self.request(endpoint, start)["id"]
+        chunk = dict(action="uploadChunk", id=key, offset=0, data=b64encode(text).decode())
+        self.request(endpoint, chunk, status=400)
+        sent = self.request(endpoint, chunk, **{"X-AutoAI-Upload": "chunk"})
+        self.assertEqual(sent, {"offset": len(text)})
+        poll = dict(action="uploadStatus", id=key)
+        deadline = time.monotonic() + 15
+        while True:
+            data = self.request(endpoint, poll)
+            self.assertNotIn(MARKER, json.dumps(data))
+            if data.get("state") == "ready":
+                break
+            self.assertEqual(data.get("state"), "preparing", data)
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(.03)
+        self.assertEqual(self.request(endpoint, dict(action="uploadDrop", id=key)), {"ok": True})
+        self.assertIn("error", self.request(endpoint, poll))
+        self.assertNotIn(MARKER.encode(), (self.root.parent / "monitor.log").read_bytes())
+        self.assertEqual(list(self.root.iterdir()), [])
 
 
 if __name__ == "__main__":

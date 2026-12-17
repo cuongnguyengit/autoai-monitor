@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 
 from .common import clean_title, safe, timestamp
+from .project_hints import ProjectHints
 
 
 # A shell tool can launch Codex in a pipeline, in a loop, or via the Claude plugin.
@@ -88,11 +89,15 @@ def _agent_label(path):
     return "Claude Code"
 
 
-def parse(path: Path) -> dict | None:
+def parse(path: Path, *, root: Path | None = None) -> dict | None:
     """Return a session, retaining only bridge evidence for the local link resolver."""
     child = path.stem.startswith("agent-")
     parent = safe(path.parent.parent.name) if child and path.parent.name == "subagents" else None
+    if parent == path.stem:
+        parent = None
+    side_agent = None
     model = cwd = ""
+    hints = ProjectHints(root)
     titles = {}
     warnings = set()
     requests, answers, tools = {}, {}, {}
@@ -129,11 +134,20 @@ def parse(path: Path) -> dict | None:
                 continue
             if child and not parent:
                 parent = safe(row.get("sessionId")) or None
+                if parent == path.stem:
+                    parent = None
             if not cwd and isinstance(row.get("cwd"), str):
                 cwd = row["cwd"]
+                if not root:
+                    hints = ProjectHints(cwd)
             msg = row.get("message")
             if not isinstance(msg, dict):
                 continue
+            # A main transcript can also contain sidechain records. Recognize
+            # a detached side file only if every message names the same agent.
+            if not child and side_agent != "":
+                agent = safe(row.get("agentId")) if row.get("isSidechain") is True else ""
+                side_agent = agent if side_agent in (None, agent) else ""
             content = msg.get("content")
             blocks = [x for x in content if isinstance(x, dict)] if isinstance(content, list) else []
             results = [x for x in blocks if x.get("type") == "tool_result"]
@@ -148,6 +162,8 @@ def parse(path: Path) -> dict | None:
                     continue
                 if not child and not turns and isinstance(text, str):
                     titles["command"] = _command_title(text)
+            if row.get("cwd") != cwd:
+                hints.add(row.get("cwd"))
             if turn is None or (kind == "user" and not results):
                 turn = {"start": time, "end": time, "status": "open", "events": []}
                 turns.append(turn)
@@ -189,6 +205,9 @@ def parse(path: Path) -> dict | None:
                 tool_id = safe(block.get("id"))
                 if block.get("type") != "tool_use" or not tool_id or tool_id in tools:
                     continue
+                if block.get("name") in ("Read", "Write", "Edit", "MultiEdit", "NotebookEdit", "Glob",
+                                         "Grep", "LS", "Bash", "PowerShell", "Shell"):
+                    hints.tool(block.get("input"), row.get("cwd") or cwd)
                 tools[tool_id] = _tool(block, time)
                 turn["events"].append(tools[tool_id])
             stop = msg.get("stop_reason")
@@ -201,7 +220,11 @@ def parse(path: Path) -> dict | None:
         return None
     if any(e["kind"] == "llm" and "usage" not in e for t in turns for e in t["events"]):
         warnings.add("Một số phản hồi Claude thiếu thống kê token.")
-    return {"id": path.stem, "provider": "claude", "parent": parent, "cwd": cwd,
-            "title": titles.get("custom-title") or titles.get("ai-title") or titles.get("command", ""),
-            "label": _agent_label(path) if child else "Claude Code", "model": model,
-            "turns": turns, "warnings": sorted(warnings)}
+    raw = {"id": path.stem, "provider": "claude", "parent": parent, "cwd": cwd,
+           "title": titles.get("custom-title") or titles.get("ai-title") or titles.get("command", ""),
+           "label": _agent_label(path) if child else "Claude Code", "model": model,
+           "turns": turns, "warnings": sorted(warnings), "projectHints": hints.result()}
+    if not parent and (child or side_agent):
+        raw["orphan"] = True
+        raw["title"] = ""
+    return raw

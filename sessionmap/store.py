@@ -11,6 +11,8 @@ from threading import Lock
 from . import claude, codex, codex_titles
 from .common import clean_title, safe
 from .index import build, in_scope, normalize
+from .projects import ProjectBook
+from .project_hints import guess_project, known_projects
 
 
 def _project_key(path, case_sensitive):
@@ -44,6 +46,10 @@ class Store:
         self.case_sensitive = str(root).startswith("/") and not str(root).startswith("//")
         self.project = _project_key(root, self.case_sensitive)
         self.cache, self.headers = {}, {}
+        self.book = ProjectBook(root)
+        self.automatic, self.known = {}, []
+        self.project_data = None
+        self.chat_sources = {}
         self.lock = Lock()
         self.signature = None
         self.sessions, self.traces = [], {}
@@ -63,7 +69,7 @@ class Store:
             with path.open("rb") as f:
                 meta = json.loads(f.readline())["payload"]
             source = meta.get("source")
-            spawn = source.get("subagent") if isinstance(source, dict) else None
+            spawn = (source.get("subagent") or source.get("subAgent")) if isinstance(source, dict) else None
             spawn = spawn.get("thread_spawn") if isinstance(spawn, dict) else None
             parent = meta.get("parent_thread_id") or (spawn or {}).get("parent_thread_id")
             return safe(meta["id"]), safe(parent), in_scope(meta.get("cwd"), self.root)
@@ -88,7 +94,12 @@ class Store:
                     files[path] = provider, stat.st_size, stat.st_mtime_ns
                 except OSError:
                     failed += 1
-            signature = files, codex_titles.signature(self.codex_home)
+            known = known_projects(self.root)
+            try:
+                book_version = self.book.signature()
+            except (OSError, ValueError):
+                book_version = "unavailable"
+            signature = files, codex_titles.signature(self.codex_home), book_version, known
             if self.signature == signature and not failed:
                 return
             self.headers = {p: v for p, v in self.headers.items() if p in files}
@@ -113,7 +124,7 @@ class Store:
 
             # Follow explicit IDs across working directories, including temporary CLI jobs.
             queue = [(uid, False) for uid in seeds]
-            visited, records, selected = set(), [], set()
+            visited, records, selected, sources, projects = set(), [], set(), {}, {}
             while queue:
                 uid, linked = queue.pop()
                 if uid in visited or uid not in locations:
@@ -124,21 +135,27 @@ class Store:
                 try:
                     if self.cache.get(path, (None,))[0] != version:
                         if files[path][0] == "codex":
-                            raw = codex.parse(path, continuations=parts[1:])
+                            raw = codex.parse(path, continuations=parts[1:], root=self.root)
                         else:
-                            raw = claude.parse(path)
+                            raw = claude.parse(path, root=self.root)
                         scoped = bool(raw and (in_scope(raw["cwd"], self.root) or
                                               (not raw["cwd"] and self.headers[path][1][2])))
-                        self.cache[path] = version, normalize(raw) if raw and raw["turns"] else None, scoped
-                    _, node, scoped = self.cache[path]
+                        self.cache[path] = (version, normalize(raw) if raw and raw["turns"] else None,
+                                            scoped, raw.get("cwd") if raw else None,
+                                            raw.get("projectHints", []) if raw else [])
+                    _, node, scoped, cwd, hints = self.cache[path]
                 except (OSError, KeyError, AttributeError, ValueError, TypeError, RecursionError, OverflowError):
                     failed += 1
                     continue
                 if not node or not (self.include_all or scoped or linked):
                     continue
                 visited.add(uid)
+                if scoped:
+                    projects[uid] = guess_project(self.root, cwd, hints, known)
                 if uid in seeds and (self.include_all or scoped):
                     selected.add(uid)
+                    if scoped and cwd and not node["parent"] and all(self.headers[x][1][2] for x in parts):
+                        sources[uid] = (tuple(parts), cwd, version)
                 records.append(node)
                 queue.extend((child, True) for child in children[uid])
                 queue.extend((e["target"], True) for t in node["turns"] for e in t["events"] if e.get("target"))
@@ -147,13 +164,39 @@ class Store:
             records = [dict(n, title=clean_title(names[n["id"]]) or n["title"])
                        if n["provider"] == "codex" and n["id"] in names else n for n in records]
             self.sessions, self.traces = build(records, selected)
+            self.known = known
+            self.automatic = {uid: projects.get(uid, "") for uid in self.traces}
+            try:
+                self.project_data = self.book.snapshot(self.automatic, known)
+            except (OSError, ValueError):
+                # Corrupt preferences must not block access to the underlying CLI history.
+                self.project_data = None
+            # Private process state only. Never serialize paths in monitor snapshots.
+            # Replace the complete snapshot in one assignment. Reading one
+            # unchanged conversation need not wait for a full dashboard scan.
+            self.chat_sources = {
+                k: (*v, self.traces[k]["summary"]["provider"], self.traces[k]["summary"]["status"])
+                for k, v in sources.items() if k in self.traces and not self.traces[k]["summary"].get("orphan")
+            }
             self.signature = signature if not failed else None
             self.failed = failed
             self.revision = time.time_ns() // 1_000_000
 
     def overview(self):
         self.refresh()
-        return dict(sessions=self.sessions, revision=self.revision, failed=self.failed,
+        return dict(sessions=self.sessions, revision=self.revision, failed=self.failed, projects=self.project_data,
                     scope="Tất cả thư mục" if self.include_all else self.root.name,
                     sources={"codex": any((self.codex_home / d).is_dir() for d in ("sessions", "archived_sessions")),
                              "claude": self.projects.is_dir()})
+
+    def edit_projects(self, request):
+        self.refresh()
+        with self.lock:
+            try:
+                result = self.book.edit(request, self.automatic, self.known)
+            except ValueError as exc:
+                return {"error": str(exc)}
+            except OSError:
+                return {"error": "Không lưu được danh sách dự án trên máy nguồn."}
+            self.signature = None
+            return result

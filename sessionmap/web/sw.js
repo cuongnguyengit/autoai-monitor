@@ -1,7 +1,18 @@
 // The shell is public. Never handle API requests or cache session URLs or headers.
-const CACHE = "autoai-monitor-shell-v4";
+const CACHE = "autoai-monitor-shell-local-1.1.0";
 const SHELL = new Map([
   ["/", "text/html"], ["/app.js", "javascript"], ["/style.css", "text/css"],
+  ["/chat.js", "javascript"], ["/chat.css", "text/css"],
+  ["/attachments.js", "javascript"], ["/attachments.css", "text/css"],
+  ["/documents.js", "javascript"], ["/documents.css", "text/css"],
+  ["/controls.js", "javascript"], ["/controls.css", "text/css"],
+  ["/theme.js", "javascript"], ["/theme.css", "text/css"],
+  ["/map-layout.js", "javascript"], ["/map-details.js", "javascript"], ["/session-tree.js", "javascript"],
+  ["/projects.js", "javascript"], ["/projects.css", "text/css"],
+  ["/lineage.js", "javascript"], ["/lineage.css", "text/css"], ["/manual-tree.js", "javascript"],
+  ["/session-tree.css", "text/css"], ["/map-details.css", "text/css"],
+  ["/outputs.js", "javascript"], ["/outputs.css", "text/css"],
+  ["/diagram.html", "text/html"], ["/diagram.js", "javascript"], ["/mermaid.min.js", "javascript"],
   ["/map.svg", "image/svg+xml"], ["/manifest.webmanifest", "manifest+json"],
   ["/icon-192.png", "image/png"], ["/icon-512.png", "image/png"], ["/apple-touch-icon.png", "image/png"]
 ]);
@@ -21,6 +32,7 @@ async function network(path, cache) {
     const copy = response.clone();
     const headers = {"Content-Type":copy.headers.get("content-type")};
     if (copy.headers.has("content-security-policy")) headers["Content-Security-Policy"]=copy.headers.get("content-security-policy");
+    if (copy.headers.has("cross-origin-resource-policy")) headers["Cross-Origin-Resource-Policy"]=copy.headers.get("cross-origin-resource-policy");
     await cache.put(path, new Response(copy.body, {headers})).catch(()=>{});
   }
   return response;

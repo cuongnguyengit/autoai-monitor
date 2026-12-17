@@ -8,11 +8,33 @@
   <meta name="apple-mobile-web-app-title" content="AutoAI Monitor">
   <meta name="mobile-web-app-capable" content="yes">
   <title>AutoAI Monitor · Session Map</title>
+  <script src="/theme.js"></script>
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
   <link rel="icon" href="/map.svg">
   <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/chat.css">
+  <link rel="stylesheet" href="/controls.css">
+  <link rel="stylesheet" href="/attachments.css">
+  <link rel="stylesheet" href="/outputs.css">
+  <link rel="stylesheet" href="/documents.css">
+  <link rel="stylesheet" href="/theme.css">
+  <link rel="stylesheet" href="/session-tree.css">
+  <link rel="stylesheet" href="/map-details.css">
+  <link rel="stylesheet" href="/projects.css">
+  <link rel="stylesheet" href="/lineage.css">
+  <script defer src="/manual-tree.js"></script>
+  <script defer src="/lineage.js"></script>
+  <script defer src="/projects.js"></script>
+  <script defer src="/map-layout.js"></script>
+  <script defer src="/map-details.js"></script>
+  <script defer src="/session-tree.js"></script>
   <script defer src="/app.js"></script>
+  <script defer src="/controls.js"></script>
+  <script defer src="/outputs.js"></script>
+  <script defer src="/documents.js"></script>
+  <script defer src="/attachments.js"></script>
+  <script defer src="/chat.js"></script>
 </head>
 <body>
   <header>
@@ -28,8 +50,14 @@
     <button id="scrim" aria-label="Đóng danh sách phiên" hidden></button>
     <aside id="sidebar">
       <div class="filters">
-        <div class="row"><h2>Phiên làm việc</h2><span class="count" id="found"></span>
-          <button class="icon mobile push" id="closeMenu" aria-label="Đóng" data-i="close"></button></div>
+        <div class="row sessionHeading"><h2>Phiên làm việc</h2><span class="count" id="found"></span>
+          <label class="lineageFilter push" id="listMode"></label>
+          <button class="icon mobile" id="closeMenu" aria-label="Đóng" data-i="close"></button></div>
+        <div class="projectControls" id="projectControls" hidden>
+          <button class="projectFilter" id="projectFilter" aria-haspopup="dialog"></button>
+          <button id="projectBatch" class="projectIcon" title="Chọn nhiều phiên" aria-label="Chọn nhiều phiên" data-i="list"></button>
+          <button id="projectCreate" class="projectIcon" title="Tạo project" aria-label="Tạo project" data-i="plus"></button>
+        </div>
         <label class="search"><span data-i="search"></span>
           <input id="query" type="search" aria-label="Tìm phiên" placeholder="Tìm tên phiên, ID, agent…" autocomplete="off">
         </label>
@@ -45,32 +73,64 @@
       <div class="syncbar">
         <span id="source"><span id="sourceIcon" data-i="device"></span><b id="sourceName">AutoAI</b></span>
         <span id="updated">Đang kết nối…</span>
-        <button class="push" id="install" aria-haspopup="dialog"><span data-i="install"></span>Cài ứng dụng</button>
+        <button id="newChat" hidden aria-haspopup="dialog">＋ Phiên mới</button>
+        <button class="push" id="install" aria-label="Cài ứng dụng" title="Cài ứng dụng" aria-haspopup="dialog"><span data-i="install"></span>Cài ứng dụng</button>
       </div>
       <div id="connection" role="status" hidden>
         <span data-i="offline"></span><span id="message"></span><button id="retry" class="push">Thử lại</button>
       </div>
       <div id="periods" hidden>
-        <div class="periodTitle"><span data-i="token"></span>Token mọi phiên</div>
+        <div class="periodTitle"><span data-i="token"></span><span id="periodScope">Token mọi phiên</span></div>
         <div class="period"><span>Hôm nay</span><b id="today"></b></div>
         <div class="period"><span>Tuần này</span><b id="week"></b></div>
         <div class="period"><span>Tháng này</span><b id="month"></b></div>
       </div>
       <div id="notice" role="status" hidden></div>
-      <div id="empty"><span data-i="map"></span><strong id="emptyTitle">Đang đọc dữ liệu phiên…</strong><p id="emptyText"></p></div>
+      <div id="empty"><span data-i="map"></span><strong id="emptyTitle">Đang đọc dữ liệu phiên…</strong><p id="emptyText"></p>
+        <button id="projectFill" class="projectPrimary" hidden>Thêm phiên có sẵn</button></div>
       <div id="detail" hidden>
         <div id="headline"></div>
         <div id="metrics" class="panel"></div>
-        <section class="panel">
-          <div class="bar"><span data-i="map"></span><h2>Bản đồ phiên</h2>
-            <div class="legend"><i class="dot codex"></i>Codex<i class="dot claude"></i>Claude<i class="dot tool"></i>Công cụ</div>
-            <div class="push"></div><div id="pager"></div>
-          </div>
-          <div id="workspace">
-            <div id="canvas"><div id="crumbs"></div><div id="graph"></div></div>
-            <div id="inspector"></div>
-          </div>
-        </section>
+        <div id="mapHome">
+          <section class="panel" id="sessionMap" aria-labelledby="treeTitle">
+            <div class="treeHeader">
+              <span class="treeSymbol" data-i="map"></span>
+              <div class="treeHeading"><h2 id="treeTitle">Bản đồ phiên</h2><span id="treeSession"></span></div>
+              <span id="treeCount"></span>
+              <div class="treeActions">
+                <button id="treeCalls" hidden title="Xem lần gọi CLI" aria-label="Xem lần gọi CLI" data-i="link"></button>
+                <button id="treeSearch" aria-label="Tìm trên cây" title="Tìm trên cây" aria-expanded="false" data-i="search"></button>
+                <button id="treeAgents" aria-label="Chỉ hiện agent" title="Chỉ hiện agent" aria-pressed="false" data-i="agent"></button>
+                <button id="treeDirection" aria-label="Đổi bố cục cây" title="Đổi bố cục cây"></button>
+                <button id="treeExpand" aria-label="Mở rộng bản đồ" title="Mở rộng bản đồ"></button>
+              </div>
+            </div>
+            <div id="treeBody">
+              <div id="treeView">
+                <div id="treeViewport" tabindex="0" role="region" aria-label="Cây phiên tương tác. Dùng phím mũi tên để di chuyển, cộng trừ để thu phóng và 0 để vừa khung.">
+                  <div id="treeScene"></div>
+                </div>
+                <div class="treeLegend"><span><i class="dot codex"></i>Codex</span><span><i class="dot claude"></i>Claude</span><span><i class="dot tool"></i>Công cụ</span></div>
+                <div id="treeFind" hidden>
+                  <input id="treeQuery" type="search" aria-label="Tìm agent, model, công cụ" placeholder="Tìm trên cây…" autocomplete="off">
+                  <span id="treeMatches" aria-live="polite"></span>
+                  <button id="treePrev" title="Kết quả trước" aria-label="Kết quả trước" data-i="up"></button>
+                  <button id="treeNext" title="Kết quả sau" aria-label="Kết quả sau" data-i="down"></button>
+                  <button id="treeFindClose" title="Đóng tìm kiếm" aria-label="Đóng tìm kiếm" data-i="close"></button>
+                </div>
+                <div class="treeZoom" aria-label="Thu phóng bản đồ" role="group">
+                  <button id="treeOut" aria-label="Thu nhỏ" title="Thu nhỏ (−)"></button>
+                  <button id="treeScale" aria-label="Về kích thước 100%" title="Về kích thước 100%">100%</button>
+                  <button id="treeIn" aria-label="Phóng to" title="Phóng to (+)" data-i="plus"></button>
+                  <button id="treeFit" title="Hiện toàn cây và căn vừa khung (0)" aria-label="Vừa toàn cây"></button>
+                </div>
+                <div id="treeOverview" hidden aria-hidden="true"><svg></svg><i></i></div>
+                <span id="treeHint">Kéo để di chuyển · Chọn một nút để xem chi tiết</span>
+              </div>
+              <div id="mapInfo" hidden role="region" aria-label="Chi tiết trên bản đồ"></div>
+            </div>
+          </section>
+        </div>
         <section class="panel timeline">
           <div class="bar"><span data-i="list"></span><h2>Dòng thời gian</h2><span class="count" id="events"></span>
             <div class="push"></div>
@@ -93,6 +153,160 @@
       </div>
     </main>
   </div>
+  <dialog id="treeDialog" aria-labelledby="treeTitle"></dialog>
+  <dialog id="projectDialog" aria-labelledby="projectTitle">
+    <div class="pjHead"><button id="projectBack" class="projectIcon" hidden data-i="left" aria-label="Quay lại"></button>
+      <div><h2 id="projectTitle">Projects</h2><p id="projectSubtitle"></p></div>
+      <button id="projectClose" class="projectIcon push" data-i="close" aria-label="Đóng"></button></div>
+    <div id="projectBody"></div>
+    <div id="projectError" role="alert" hidden></div>
+    <div id="projectFooter"></div>
+  </dialog>
+  <dialog id="agentChat" aria-labelledby="chatTitle">
+    <button id="chatScrim" hidden aria-label="Đóng danh sách phiên"></button>
+    <nav id="chatRail" aria-label="Danh sách phiên chat">
+      <div class="railHead"><span class="mark" data-i="map"></span><b>AutoAI</b><span> / </span>Chat
+        <button id="hideRail" class="icon push" aria-label="Thu gọn danh sách" title="Thu gọn danh sách" data-i="rail"></button>
+      </div>
+      <div class="railTools">
+        <button id="chatCreate"><span data-i="plus"></span>Phiên mới</button>
+        <div class="projectControls" id="chatProjects" hidden>
+          <button class="projectFilter" id="chatProjectFilter" aria-haspopup="dialog"></button>
+          <button class="projectIcon" id="chatProjectMove" title="Chuyển phiên đang mở" aria-label="Chuyển phiên đang mở" data-i="folder" hidden></button>
+        </div>
+        <div class="railFind"><label class="railSearch"><span data-i="search"></span><input id="railQuery" aria-label="Tìm phiên chat" type="search" placeholder="Tìm phiên…" autocomplete="off"></label>
+          <label class="lineageFilter" id="railMode"></label></div>
+      </div>
+      <div id="chatThreads"></div>
+      <div class="railProject"><span data-i="folder"></span><b id="railName"></b><span id="railSource"></span></div>
+    </nav>
+    <section id="sourcePreview" aria-labelledby="sourcePath" hidden>
+      <div class="chatHead">
+        <button id="docBack" class="icon" data-i="left" title="Quay lại tài liệu trước" aria-label="Quay lại tài liệu trước" hidden></button>
+        <span id="docType"></span>
+        <div class="docHeading"><b id="sourcePath"></b><span id="docFolder"></span></div>
+        <button id="docCopy" class="icon" data-i="copy" aria-label="Sao chép đường dẫn" title="Sao chép đường dẫn"></button>
+        <button id="docExpand" class="icon" data-i="expandDoc" aria-label="Mở rộng" title="Mở rộng" aria-pressed="false"></button>
+        <button id="closePreview" class="icon" data-i="close" aria-label="Đóng file" title="Đóng file"></button>
+      </div>
+      <div id="docTools" hidden>
+        <div class="docTabs" role="group" aria-label="Chế độ xem">
+          <button id="docRead" aria-pressed="true">Bản xem</button>
+          <button id="docSource" aria-pressed="false">Mã nguồn</button>
+        </div>
+        <span id="docInfo"></span>
+      </div>
+      <div id="pdfTools" hidden>
+        <button id="pdfPrev" class="icon" data-i="left" title="Trang trước" aria-label="Trang trước"></button>
+        <input id="pdfPage" type="text" inputmode="numeric" aria-label="Số trang" autocomplete="off">
+        <span id="pdfPages"></span>
+        <button id="pdfNext" class="icon" data-i="right" title="Trang sau" aria-label="Trang sau"></button>
+        <span class="docSpacer"></span>
+        <button id="pdfLess" class="icon" data-i="minus" title="Thu nhỏ" aria-label="Thu nhỏ"></button>
+        <button id="pdfFit" title="Vừa chiều rộng" aria-label="Vừa chiều rộng">100%</button>
+        <button id="pdfMore" class="icon" data-i="plus" title="Phóng to" aria-label="Phóng to"></button>
+      </div>
+      <div id="docView" tabindex="0" hidden></div>
+      <span id="docNotice" role="status" aria-live="polite"></span>
+      <div id="sourceLines" tabindex="0" aria-label="Mã nguồn chỉ đọc"></div>
+      <div class="sourceActions"><span id="lineHelp">Chọn số dòng đầu rồi dòng cuối</span>
+        <button id="clearLines">Bỏ chọn</button><button id="useLines">Thêm vào chat</button></div>
+    </section>
+    <div id="chatPane">
+      <div id="dropFiles" hidden>
+        <span data-i="upload"></span><b>Thả tệp vào cuộc trò chuyện</b>
+        <small>Tối đa 8 tệp · 25 MiB mỗi tệp · 40 MiB mỗi tin</small>
+      </div>
+      <div class="chatHead">
+        <button id="showRail" class="icon" data-i="rail" aria-label="Danh sách phiên" aria-controls="chatRail" title="Danh sách phiên"></button>
+        <span id="chatSymbol"></span>
+        <div class="chatHeading"><h2 id="chatTitle">Phiên mới</h2><span id="chatMode"></span></div>
+        <button id="chatFind" class="icon" title="Tìm trong hội thoại (Ctrl+F)" aria-label="Tìm trong hội thoại" data-i="search"></button>
+        <button id="agentTasks" class="icon" title="Agent phụ" aria-label="Agent phụ" data-i="agent" hidden></button>
+        <button id="chatPlus" class="icon" title="Phiên mới" aria-label="Phiên mới" data-i="plus"></button>
+        <button id="chatMap" class="icon" title="Xem bản đồ phiên" aria-label="Xem bản đồ phiên" data-i="map" hidden></button>
+        <button id="closeChat" class="icon" title="Đóng Chat" aria-label="Đóng Chat" data-i="close"></button>
+      </div>
+      <div id="findBar" hidden>
+        <input type="search" id="findText" placeholder="Tìm trong hội thoại…" aria-label="Tìm trong hội thoại" autocomplete="off">
+        <span id="findCount" role="status"></span>
+        <button id="findOlder" title="Tìm thêm trong tin cũ" aria-label="Tìm thêm trong tin cũ" hidden>Tin cũ</button>
+        <button id="findPrev" class="icon" data-i="up" aria-label="Kết quả trước"></button>
+        <button id="findNext" class="icon" data-i="down" aria-label="Kết quả sau"></button>
+        <button id="findClose" class="icon" data-i="close" aria-label="Đóng tìm kiếm"></button>
+      </div>
+      <div id="chatLog" tabindex="0" aria-label="Lịch sử hội thoại">
+        <div class="chatWidth">
+          <button id="olderChat" hidden>Xem tin nhắn trước</button>
+          <div id="chatHistory"></div>
+          <div id="chatTemporary" hidden></div>
+          <div id="chatStart" hidden>
+            <div id="welcomeLogo"></div>
+            <h2>Bắt đầu phiên mới</h2>
+            <p>Chọn Agent để trao đổi về code trong <b id="welcomeProject"></b>.</p>
+            <div id="engines" role="group" aria-label="Chọn Agent"></div>
+            <div id="activeChats"></div>
+          </div>
+          <div id="chatLive"></div>
+          <div id="chatResults" hidden></div>
+          <div id="chatState" role="status"></div>
+        </div>
+      </div>
+      <div class="chatFoot chatWidth">
+        <button id="jumpChat" class="icon" title="Tin nhắn mới nhất" aria-label="Tin nhắn mới nhất" data-i="down" hidden></button>
+        <div id="chatHint" hidden><span role="status" id="chatWarning"></span><button id="reloadChat">Tải lại</button></div>
+        <div id="chatQueue" hidden></div>
+        <div id="chatUnlock" hidden>
+          <span data-i="clock"></span><span id="unlockRemaining" role="status"></span>
+          <button type="button" id="revokeUnlock" title="Yêu cầu OTP mới cho các lượt sau trên trình duyệt này">Khóa ngay</button>
+        </div>
+        <div id="chatRequest" hidden></div>
+        <div id="filePicker" hidden>
+          <div class="row" id="fileSearch"><span data-i="search"></span><input id="fileQuery" type="search" autocomplete="off" maxlength="128" placeholder="Tìm file trong project…" aria-label="Tên file">
+            <button class="icon" id="closeFiles" aria-label="Đóng danh sách file" data-i="close"></button>
+          </div>
+          <div id="fileItems" role="listbox" aria-label="Gợi ý"></div>
+          <small id="fileHelp"></small>
+        </div>
+        <div id="composer">
+          <div id="uploadNotice" hidden><span role="status"></span><button class="icon" data-i="close" aria-label="Ẩn thông báo tệp"></button></div>
+          <div id="allPicks">
+            <div id="uploadList" role="list" aria-label="Tệp từ thiết bị"></div>
+            <div id="pickedFiles"></div>
+          </div>
+          <span id="uploadLive" role="status" aria-atomic="true"></span>
+          <textarea id="chatText" rows="1" maxlength="12000" autocomplete="off" aria-label="Tin nhắn" aria-controls="fileItems" placeholder="Nhắn cho Agent…"></textarea>
+          <div class="composeTools">
+            <button id="attachCode" class="icon" aria-controls="attachmentPicker filePicker" title="Thêm tệp, ảnh hoặc mã nguồn" aria-label="Thêm tệp, ảnh hoặc mã nguồn" aria-expanded="false" data-i="plus"></button>
+            <button id="chatSlash" class="icon" aria-label="Lệnh Chat" title="Lệnh Chat (/)" data-i="slash"></button>
+            <span id="chatModel"></span>
+            <span id="chatPermission" title="Chỉ chat và đọc code"><span data-i="eye"></span>Chỉ đọc</span>
+            <button id="stopChat" class="icon" title="Dừng trả lời" aria-label="Dừng trả lời" data-i="stop" hidden></button>
+            <button id="chatAction" aria-label="Gửi tin nhắn"></button>
+          </div>
+        </div>
+        <div class="chatStatus"><span id="chatLimit"></span><span id="chatKeys"></span></div>
+      </div>
+    </div>
+    <input id="deviceFiles" type="file" multiple hidden>
+    <input id="devicePhotos" type="file" accept="image/*" multiple hidden>
+    <input id="deviceCamera" type="file" accept="image/*" capture="environment" hidden>
+    <dialog id="attachmentPicker" aria-labelledby="attachmentTitle">
+      <div class="upHead"><b id="attachmentTitle">Đính kèm</b><button class="icon" data-i="close" aria-label="Đóng"></button></div>
+      <div class="upChoices">
+        <button id="chooseDevice"><span data-i="upload"></span>Tệp từ thiết bị</button>
+        <button id="choosePhotos"><span data-i="photos"></span>Thư viện ảnh</button>
+        <button id="chooseCamera"><span data-i="camera"></span>Chụp ảnh</button>
+        <button id="chooseProject"><span data-i="folder"></span>Tệp trong dự án<kbd>@</kbd></button>
+      </div>
+      <div class="upTips">Tối đa 8 tệp, 25 MiB mỗi tệp và 40 MiB mỗi tin. Tệp được tải tạm lên máy nguồn ngay khi chọn.<span> Có thể kéo thả tệp hoặc dán ảnh vào Chat.</span></div>
+    </dialog>
+    <dialog id="attachmentPreview" aria-labelledby="attachmentName">
+      <div class="upHead"><b id="attachmentName"></b><button class="icon" data-i="close" aria-label="Đóng bản xem"></button></div>
+      <div id="uploadView"></div>
+      <div id="uploadDetails" role="status"></div>
+    </dialog>
+  </dialog>
   <dialog id="titleEditor" aria-labelledby="editTitle">
     <form id="titleForm">
       <div class="row"><h2 id="editTitle">Đổi tên phiên</h2>
@@ -107,8 +321,10 @@
   </dialog>
   <dialog id="guide">
     <div class="row"><h2>Cách đọc bản đồ</h2><button class="icon push" id="dismiss" data-i="close" aria-label="Đóng"></button></div>
+    <p>Mở Projects trong danh sách phiên để lọc, tạo nhóm hoặc chuyển nhiều phiên. Nhãn dự án gom cả cây agent. Đổi nhóm giữ nguyên thư mục chạy CLI, lịch sử và quyền truy cập. Chọn “Tự động theo thư mục” để bỏ lựa chọn thủ công.</p>
     <p>Tìm theo tên phiên có dấu hoặc không dấu, ID, agent hay model. Phiên chưa đặt tên dùng tên tác vụ hoặc giờ bắt đầu. Dùng “Đổi tên” để đặt tên riêng trên thiết bị này.</p>
-    <p>Chọn một phiên trong danh sách. Trên điện thoại, mở danh sách bằng nút ☰. Chạm vào agent để xem nhánh con, số liệu riêng và dòng thời gian. Chạm vào công cụ để tìm từng lần gọi. Chọn “Tóm tắt từng lượt” trong bộ lọc sự kiện để xem thời gian và token mỗi lượt.</p>
+    <p>Chọn một phiên trong danh sách ☰. Bấm “Mở rộng” để xem toàn màn hình. Kéo để di chuyển, chụm hoặc tách hai ngón để thu phóng. Trên máy tính có thể dùng con lăn trong chế độ mở rộng. Nút “Vừa khung” hoặc phím 0 sẽ mở lại toàn cây.</p>
+    <p>Kính lúp tìm agent, model hoặc công cụ. Nút phân nhánh chỉ hiện các agent. Chọn nút hoặc đường nối giữa hai agent để xem lượt gọi, lỗi và token. Bấm “Dòng thời gian” để xem các sự kiện tương ứng. Bấm tên thao tác ở bảng để mở lại đúng lần gọi trên cây.</p>
     <h3>Token</h3>
     <p>Tổng của các nút có dữ liệu, gồm đầu vào mới, đọc cache, ghi cache và đầu ra. Token suy luận nằm trong đầu ra. Mỗi lần model đọc lại ngữ cảnh đều có thể phát sinh token. Đây là lượng sử dụng do CLI báo, không phải chi phí.</p>
     <h3>Thời gian xử lý</h3>
@@ -117,13 +333,14 @@
     <h3>Liên kết</h3>
     <p>Nút mắt xích lọc các phiên gọi chéo giữa Codex và Claude. Chọn “Agent / CLI” trong dòng thời gian để xem từng lần gọi. “Chưa nối ID” nghĩa là có lệnh gọi nhưng chưa xác định được phiên đích. Token của phiên đích đó chưa được tính.</p>
     <p>Mũi tên nối phiên cha với agent, CLI hoặc công cụ. Chỉ nối khi có ID. Phiên dùng lại được mở riêng. Dấu — nghĩa là chưa có dữ liệu. Một lần đọc SKILL.md trong Codex chỉ cho thấy đã đọc hướng dẫn.</p>
-    <h3>Dữ liệu cục bộ</h3>
-    <p>Trang kiểm tra thay đổi mỗi 5 giây khi đang mở. Trình duyệt không nhận prompt, lệnh shell hay kết quả thô.</p>
+    <h3>Đồng bộ</h3>
+    <p>Trang kiểm tra thay đổi mỗi 5 giây khi đang mở. Bản đồ không chứa nội dung tin nhắn hay kết quả công cụ.</p>
+    <p id="chatHelp" hidden>Bấm + để chọn tệp từ thiết bị, ảnh hoặc tệp dự án. Có thể dán ảnh và kéo thả nhiều tệp vào Chat. Tệp thiết bị tải tạm lên máy nguồn khi chọn và hết hạn sau 2 giờ không sử dụng. Gõ @ để chọn mã nguồn, / để xem lệnh Monitor, Ctrl+F để tìm trong tin đã tải. Mỗi lần gửi dùng hạn mức CLI. Chuyển phiên tạm dừng tin chờ. Đóng Chat xóa bản nháp và tin chờ nhưng vẫn giữ lượt đang chạy.</p>
   </dialog>
   <dialog id="installation" aria-labelledby="installTitle">
     <div class="row"><span class="mark" data-i="map"></span><h2 id="installTitle">Cài AutoAI Monitor</h2>
       <button class="icon push" id="closeInstall" data-i="close" aria-label="Đóng"></button></div>
-    <p id="secureHint" hidden>Để cài ứng dụng, mở địa chỉ localhost trên máy chạy Monitor.</p>
+    <p id="secureHint" hidden>Để cài ứng dụng, dùng localhost trên máy chạy dashboard.</p>
     <button id="nativeInstall" hidden>Cài ứng dụng</button>
     <h3 id="desktopInstall">Trên máy tính</h3>
     <p>Mở menu trình duyệt, chọn <b>Cài đặt ứng dụng</b> hoặc <b>Thêm vào màn hình chính</b>.</p>

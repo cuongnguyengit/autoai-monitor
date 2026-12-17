@@ -1,0 +1,124 @@
+/* One chooser and branch list shared by Monitor and Chat. */
+.sessionHeading{gap:6px;min-width:0}
+.sessionHeading h2{font-size:14px;white-space:nowrap}
+.sessionHeading .count{font-size:11.5px;padding:2px 5px}
+.lineageFilter,.branchChild,.branchToggle,.branchLink,.branchCaller,.railFind{
+  display:flex;align-items:center;min-width:0
+}
+.lineageFilter{position:relative;gap:4px;color:var(--muted);min-height:32px;
+  justify-content:center;border-radius:7px;font-size:12px;font-weight:600;cursor:pointer;padding:2px 4px}
+.lineageFilter span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lineageFilter select{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;font-size:16px}
+.lineageFilter:focus-within{outline:2px solid var(--brand);outline-offset:1px}
+.lineageFilter:hover,.lineageFilter.filtered{background:var(--soft);color:var(--brand)}
+.railFind{gap:5px}
+.railFind .railSearch{flex:1;padding:0 8px;gap:5px}
+#chatRail .lineageFilter{color:var(--chat-muted)}
+#chatRail .lineageFilter.filtered,#chatRail .lineageFilter:hover{color:var(--chat-accent);background:var(--accentWash)}
+#chatRail .lineageFilter:focus-within{outline-color:var(--chat-accent)}
+#sessions .day{z-index:1}
+.sessionFamily{--treeColor:var(--brand);--treeLine:var(--line);--treeDim:var(--muted);--treeWash:var(--soft);
+  min-width:0;overflow-wrap:anywhere}
+#chatRail .sessionFamily{--treeColor:var(--chat-accent);--treeLine:var(--chat-rule);
+  --treeDim:var(--chat-muted);--treeWash:var(--accentWash)}
+.sessionRole{display:inline-block;color:var(--brand);background:var(--soft);border-radius:5px;
+  padding:1px 5px;font-size:11px;font-weight:600;white-space:nowrap;line-height:16px}
+.sessionRole.orphan{color:var(--warning,#885310);background:color-mix(in srgb,currentColor 10%,transparent)}
+.session.active .sessionRole{background:color-mix(in srgb,var(--brand) 11%,transparent)}
+.session .sub{row-gap:3px;column-gap:6px;flex-wrap:wrap;padding-top:6px}
+.sessionFamily:has(.branchToggle)>.session:not(.active),.sessionFamily:has(.branchToggle)>.railItem:not([aria-current]){
+  padding-bottom:3px
+}
+.sessionFamily:has(.branchToggle){margin-bottom:5px}
+.branchToggle,.branchChild,.branchLink{border-radius:8px;color:var(--treeDim);text-align:left;gap:6px}
+.branchToggle{font-size:12px;font-weight:600;min-height:32px;padding:3px 8px 3px 4px;
+  margin-left:32px;color:var(--treeColor)}
+#chatRail .branchToggle{margin-left:27px}
+.branchToggle:hover,.branchToggle[aria-expanded=true],.branchChild:hover,.branchLink:hover{background:var(--treeWash)}
+.branchBody{margin:3px 0 7px 15px;border-left:1px solid var(--treeLine);padding-left:7px}
+.branchChild,.branchLink{width:100%;padding:8px 4px 8px 6px;font-size:12px;position:relative}
+.branchChild{padding-left:calc(5px + (var(--level) - 1)*11px)}
+.branchChild:before,.branchLink:before{content:"";position:absolute;top:18px;left:-8px;width:10px;border-top:1px solid var(--treeLine)}
+.branchChild:before{width:calc(9px + (var(--level) - 1)*11px)}
+.branchChild .logo{width:20px;height:20px;align-self:flex-start;border-radius:6px}
+.branchChild .logo svg,#chatRail .branchChild .logo svg{width:14px;height:14px}
+.branchText,.branchLink span{min-width:0;flex:1}
+.branchText{container-type:inline-size}
+.branchUsage{white-space:nowrap}
+@container (max-width:208px){.branchUsage{display:none}}
+.unlinkedCall{display:block;margin:4px 0 0 32px;font-size:11.5px;font-weight:600;color:var(--warning,#85540e)}
+.branchChild b,.branchLink b{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;
+  font-size:12.5px;line-height:1.4;color:var(--chat-ink,var(--fg));font-weight:600}
+.branchText small,.branchCaller{font-size:11.5px;line-height:1.45;margin-top:2px}
+.branchText small{display:block}
+.branchText strong{color:var(--treeColor);font-weight:600}
+.branchCaller{display:block;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.branchCaller svg{display:inline-block;vertical-align:-2px;margin-right:4px}
+.branchLink{color:var(--treeColor)}
+.branchStatus{font-size:12px;color:var(--danger,#983c28);padding:8px}
+.asContext>.session .sub span+span,.asContext>.session .direction,.asContext>.session .pjSessionTag{display:none}
+.asContext>.session strong,.asContext>.railItem .railText b{font-size:12.5px;color:var(--treeDim)}
+@media(min-width:1011px) and (max-width:1180px){
+  .sessionHeading h2{font-size:13px}
+  .sessionHeading .lineageFilter>svg:first-child{display:none}
+  .session .sub{padding-left:0}
+}
+@media(max-width:1010px){
+  .lineageFilter,.branchToggle{min-height:40px;font-size:13px}
+  .branchChild,.branchLink{padding-top:10px;padding-bottom:10px}
+  .branchChild b,.branchLink b{font-size:14px}
+  .branchText small,.branchCaller{font-size:12px}
+  .branchToggle{padding-inline:9px}
+}
+@media(max-width:345px){
+  .sessionHeading .lineageFilter>svg:first-child{display:none}
+  .sessionHeading h2{font-size:13px}
+  .sessionHeading{gap:4px}
+}
+/* Relationships are editable only between independent transcripts. */
+.sessionFamily{position:relative;--actionSize:32px}
+.parentAction,.sessionPin{display:inline-grid;place-items:center;flex:none;width:var(--actionSize);height:var(--actionSize);
+  border-radius:8px;color:var(--treeDim)}
+.sessionActions{position:absolute;right:3px;top:4px;display:grid;gap:1px}
+.sessionFamily:has(>.sessionActions)>:is(.session,.railItem){padding-right:calc(var(--actionSize) + 7px)}
+.sessionFamily:has(>.sessionActions>:nth-child(2))>:is(.session,.railItem){min-height:calc(2 * var(--actionSize) + 9px)}
+.sessionFamily :is(.parentAction,.sessionPin):is(:hover,:focus-visible),
+.sessionPin:is([aria-pressed=true],[role=img]){color:var(--treeColor);background:var(--treeWash)}
+.sessionPin:is([aria-pressed=true],[role=img]) svg{fill:currentColor}
+.sessionPin[aria-pressed=true]:hover{box-shadow:inset 0 0 0 1px currentColor}
+.sessionPinError{margin:4px 6px;color:var(--danger,#a33032);background:color-mix(in srgb,currentColor 7%,transparent);border-radius:7px}
+#sessions .pinnedDay{color:var(--brand)}
+#chatThreads .pinnedDay{color:var(--chat-accent)}
+.sessionFamily:has(>.sessionActions) .railMeta{display:-webkit-box;white-space:normal;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.sessionFamily .branchToggle{max-width:calc(100% - 32px)}
+#headline #parentMove{color:var(--brand);border-radius:7px;padding:3px 7px;font-size:12px;font-weight:600;
+  border:1px solid var(--line)}
+#headline #parentMove:hover{background:var(--soft)}
+.manualRow{display:flex;align-items:center;gap:1px;min-width:0}
+.manualRow .branchChild{min-width:0;flex:1}
+.manualRow .branchChild:before{border-top:1px dashed var(--treeColor)}
+.manualRow .branchChild strong{color:var(--warning,#986017)}
+.manualRow .branchChild[aria-current=true]{background:var(--treeWash)}
+.manualRow .branchChild>svg{display:none}
+.parentList .pjChoice{min-height:60px;padding:9px 10px;gap:10px}
+.parentList .pjChoice b{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.parentList .pjChoice:disabled{opacity:.76}
+.parentCandidate .parentCurrent{font-size:11px;font-weight:600;color:var(--brand);flex:none}
+.parentRadio{flex:none;width:15px;height:15px;border:1px solid var(--muted);border-radius:50%}
+.parentSummary{flex:none;padding:12px 18px 13px;border-top:1px solid var(--line);background:var(--bg)}
+.parentSummary>div{display:flex;align-items:center;gap:7px;font-size:13px;color:var(--brand);margin-bottom:4px}
+.parentSummary>div b{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#projectDialog .parentSummary p{font-size:12.5px;overflow-wrap:anywhere}
+#projectDialog:has(.parentList) #projectSubtitle{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;
+  overflow:hidden;overflow-wrap:anywhere}
+@media(max-width:1010px){
+  .sessionFamily{--actionSize:40px}
+  .sessionActions{right:2px}
+  .sessionPin svg{height:18px;width:18px}
+  .manualRow .branchChild{padding-inline-start:6px}
+  .manualRow .branchChild:before{width:10px}
+}
+@media(max-height:530px){
+  #projectDialog:has(.parentList) #projectSubtitle,#projectDialog .parentSummary p{display:none}
+  .parentSummary{padding-block:4px}
+}

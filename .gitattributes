@@ -1,2 +1,4 @@
 * text=auto eol=lf
 *.png binary
+*.min.js -diff -whitespace
+sessionmap/_qrcodegen.py -whitespace

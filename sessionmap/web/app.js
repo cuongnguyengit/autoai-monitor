@@ -1,6 +1,20 @@
 "use strict";
 const $ = id => document.getElementById(id);
 const paths = {
+  upload:"M12 16V3m-5 5 5-5 5 5M4 15v4q0 2 2 2h12q2 0 2-2v-4",
+  camera:"M3 7h4l2-3h6l2 3h4v13H3zM16 13a4 4 0 1 1-8 0 4 4 0 1 1 8 0",
+  photos:"M3 4h18v16H3zM3 16l5-5 5 5 3-3 5 5M17 9a1.5 1.5 0 1 1-3 0 1.5 1.5 0 1 1 3 0",
+  artifact:"M12 3 2 8l10 5 10-5zM2 12l10 5 10-5M2 16l10 5 10-5",
+  play:"M6 4v16l14-8z",
+  expandDoc:"M9 4H4v5M15 4h5v5M4 15v5h5M20 15v5h-5", shrinkDoc:"M4 9h5V4M15 4v5h5M9 20v-5H4M15 20v-5h5",
+  minus:"M5 12h14",
+  attach:"M6 5v13M6 9q0 4 5 4h3m-3-3 3 3-3 3M18 3v6m-3-3h6M8 4a2 2 0 1 1-4 0 2 2 0 1 1 4 0M8 20a2 2 0 1 1-4 0 2 2 0 1 1 4 0",
+  rail:"M3 5h18v14H3zM9 5v14",plus:"M5 12h14M12 5v14",slash:"M16 4 8 20",
+  up:"m6 15 6-6 6 6",down:"m6 9 6 6 6-6",eye:"M2 12q10-16 20 0-10 16-20 0ZM15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0",
+  edit:"M15 5l4 4m-15 7 13-13 4 4-13 13-5 1z",file:"M6 3h8l5 5v13H6zM14 3v6h5M9 13h7m-7 4h5",
+  queue:"M4 6h16M4 12h10M4 18h7m6-3v6m-3-3h6",
+  chat:"M6 18l-3 3V6a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3H6zM8 8h8m-8 5h5",
+  send:"M12 20V4m-7 7 7-7 7 7",stop:"M6 6H18V18H6Z",
   install:"M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5",
   device:"M3 4h18v13H3zM8 21h8m-4-4v4",
   server:"M3 3h18v7H3zM3 14h18v7H3zM7 6.5h.1M7 17.5h.1",
@@ -47,12 +61,15 @@ const isRecent = s => s.status==="open" && Date.now()-s.end<120000;
 const alias = id => {try{return localStorage.getItem("alias/"+id)}catch{return null}};
 const sourceTitle = s => s.title || `Phiên ${brand(s.provider)} · ${day(s.start)} ${clock(s.start).slice(0,5)}`;
 const displayTitle = s => alias(s.id) || sourceTitle(s);
-const crossCLI = s => !!(s.cliCalls?.codex || s.cliCalls?.claude || s.providers.length>1);
+const crossCLI = s => !!(s.cliCalls?.codex || s.cliCalls?.claude ||
+  (s.providers.length>1&&!s.branches?.some(b=>b.manual)));
 const callDirection = s => Object.entries(s.cliCalls||{}).map(([from,count])=>
   `${brand(from)} → ${from==="codex"?"Claude":"Codex"} · ${fmt(count)} lần gọi`).join(" / ");
 const fold = value => value.toLowerCase().normalize("NFD").replace(/\p{M}/gu,"").replaceAll("đ","d");
-let catalog=[], trace, focusId, provider="all", page=0, limit=80, chosen=null, version=0, running=true, fetching=false, selection=0;
-let sourceTime=null, online=null, installPrompt;
+let catalog=[], trace, provider="all", limit=80, chosen=null, version=0, running=true, fetching=false, selection=0;
+// Native CLI roots remain separately addressable by Chat and the monitor API.
+let nativeCatalog=[],familyTree=manualTree.create([],{}),loadedSummary="",projectRevision="";
+let sourceTime=null, remote=false, online=null, installPrompt;
 
 function syncTime(){
   const age=Date.now()-sourceTime;
@@ -60,29 +77,24 @@ function syncTime(){
   const when=sourceTime===null?"":(day(sourceTime)===day(Date.now())?"":day(sourceTime).slice(0,5)+" ")+clock(sourceTime);
   $("updated").classList.toggle("stale",stale || online===false);
   $("updated").textContent=online===false?"Mất kết nối"+(when?" · "+when:""):
-    stale?"Dữ liệu cũ · "+when:when?"Đã kiểm tra "+when:
-    "Đang kết nối…";
-  $("updated").title=sourceTime==null?"":"Kiểm tra gần nhất"+" · "+day(sourceTime)+" "+clock(sourceTime)+" UTC+7";
+    stale?"Dữ liệu cũ · "+when:when?(remote?"Đồng bộ ":"Đã kiểm tra ")+when:
+    remote?"Chưa đồng bộ":"Đang kết nối…";
+  $("updated").title=sourceTime==null?"":(remote?"Máy nguồn đồng bộ":"Kiểm tra gần nhất")+" · "+day(sourceTime)+" "+clock(sourceTime)+" UTC+7";
 }
 function overview(data){
+  $("newChat").hidden=$("chatHelp").hidden=!data.chatEnabled;
+  if($("openChat"))$("openChat").hidden=!data.chatEnabled||!!trace?.summary.orphan;
   document.title=`${data.scope} · AutoAI Monitor`;
   online=true;
-  sourceTime=Date.now();
-  $("sourceName").textContent=$("scopeMode").textContent="Cục bộ";
-  $("sourceIcon").innerHTML=icon("device",15);
-  $("footerMode").textContent="Log cục bộ · Chỉ đọc";
+  sourceTime=Number.isFinite(data.sourceUpdated)?data.sourceUpdated:remote?null:Date.now();
+  $("sourceName").textContent=$("scopeMode").textContent=remote?"Homelab":"Cục bộ";
+  $("sourceIcon").innerHTML=icon(remote?"server":"device",15);
+  $("footerMode").textContent=(remote?"Homelab":"Log cục bộ")+(data.chatEnabled?" · Chat và đọc code":" · Chỉ đọc");
   $("connection").hidden=true;
   $("live").classList.remove("lost");
   syncTime();
   $("periods").hidden=!data.periods;
-  if(data.periods){
-    for(const key of ["today","week","month"]){
-      const n=data.periods[key];
-      const el=$(key);
-      el.textContent=fmt(n);
-      el.title=fmt(n)+" token";
-    }
-  }
+  projectUI.sync(data);
 }
 function unavailable(){
   online=false;
@@ -92,7 +104,7 @@ function unavailable(){
   $("message").textContent=trace?"Chưa lấy được dữ liệu mới. Bạn đang xem lần tải gần nhất.":"Chưa kết nối được với máy chủ.";
   if(!trace){
     $("emptyTitle").textContent="Chưa thể tải các phiên";
-    $("emptyText").textContent="Kiểm tra tiến trình AutoAI Monitor trong terminal. Dữ liệu phiên không được lưu ngoại tuyến.";
+    $("emptyText").textContent="Kiểm tra kết nối mạng và máy chủ AutoAI. Dữ liệu phiên không được lưu ngoại tuyến.";
     $("empty").hidden=false;
   }
 }
@@ -106,30 +118,48 @@ function drawer(open){
 }
 function list(){
   const term=fold($("query").value.trim());
-  const results=catalog.filter(s=>(provider==="all" || (provider==="mixed" ? crossCLI(s) : s.providers.includes(provider)))
-    && (!term || fold([alias(s.id),sourceTitle(s),brand(s.provider),callDirection(s),...s.members.flat()].join(" ")).includes(term)));
-  $("found").textContent=results.length;
+  const results=sessionList.find("listMode",term,provider,list);
+  const childView=["children","manual"].includes(results[0]?.mode);
+  $("found").textContent=childView?results.reduce((n,f)=>n+f.rows.length+Number(!!f.orphanHit)+(f.legacy?f.s.count-1:0),0):results.length;
+  $("found").title=childView?"Agent con phù hợp":"Số cây phiên phù hợp";
   let last="", html="";
-  for(const s of results){
-    const d=day(s.end);
-    if(d!==last) html+=`<div class="day">${d===day(Date.now())?"Hôm nay":d===day(Date.now()-86400000)?"Hôm qua":d}</div>`;
-    last=d;
+  for(const family of results){
+    const {s,pinned}=family;
+    const d=sessionList.dateLabel(s.end),heading=pinned?"Đã ghim":d;
+    if(heading!==last)html+=`<div class="day${pinned?" pinnedDay":""}">${heading}</div>`;
+    last=heading;
     const title=displayTitle(s), direction=callDirection(s);
-    html+=`<button class="session ${s.id===trace?.summary.id?"active":""}" data-id="${s.id}" title="${esc(title)} · ${brand(s.provider)} · ${s.model}">
+    const project=projectUI.current()==="all"&&projectUI.name(s.id);
+    html+=`<div class="sessionFamily${childView&&!s.orphan?" asContext":""}"><button class="session ${s.id===trace?.summary.id?"active":""}" data-id="${esc(s.id)}" title="${esc(title)} · ${sessionList.summary(s)} · ${brand(s.provider)} · ${esc(s.model)}">
       <div class="row">${logo(s.provider)}<strong>${esc(title)}</strong>${isRecent(s)?'<i class="dot"></i>':""}<span class="mono push">${clock(s.end).slice(0,5)}</span></div>
+      ${project?`<div class="pjSessionTag">${icon("folder",12)}<span>${esc(project)}</span></div>`:""}
       ${direction?`<div class="row direction">${icon("link",14)}${direction}</div>`:""}
-      <div class="row sub"><span>${direction?"":brand(s.provider)+" · "}${compact(s.total)} tok · ${duration(s.ms)}</span>${s.count>1 ? icon("map",14)+(s.count-1):""}</div></button>`;
+      ${s.unresolved?`<span class="unlinkedCall">${fmt(s.unresolved)} lệnh chưa nối được</span>`:""}
+      <div class="row sub"><span class="sessionRole${s.orphan?" orphan":""}">${sessionList.badge(s)}</span>${pinned?`<span>${d}</span>`:""}
+        <span>${compact(s.total)} tok${s.ms==null?"":" · "+duration(s.ms)}</span></div></button>${sessionList.actions(family)}${sessionList.children(family)}</div>`;
   }
-  $("sessions").innerHTML=html||'<div class="empty">Không tìm thấy phiên phù hợp.</div>';
+  const canFill=!html&&projectUI.canFill()&&catalog.length&&!catalog.some(s=>projectUI.matches(s.id));
+  const container=$("sessions");
+  sessionList.repaint(container,()=>{
+    container.innerHTML=html||(canFill?'<div class="empty">Dự án chưa có phiên.<button class="projectPrimary" id="projectFillRail">Thêm phiên</button></div>':'<div class="empty">Không tìm thấy phiên phù hợp.</div>');
+  });
+  if(canFill)$("projectFillRail").onclick=projectUI.fill;
 }
+sessionList.bind("listMode",$("sessions"),list);
 function headline(){
   const s=trace.summary, u=s.usage;
   const state={done:"Đã kết thúc",open:isRecent(s)?"Chưa kết thúc":"Thiếu mốc kết thúc",aborted:"Đã dừng",error:"Gặp lỗi"}[s.status]||"Chưa rõ";
   $("headline").innerHTML=`<div class="headline"><h1>${esc(displayTitle(s))}</h1>
-    <button id="rename" class="push" aria-haspopup="dialog">Đổi tên</button></div>
-    <div class="sid"><b>${brand(s.provider)}</b>
+    <button id="rename" class="push" aria-haspopup="dialog">Đổi tên</button>
+    <button id="openChat" aria-haspopup="dialog">${icon("chat",16)}Chat</button></div>
+    <div class="sid"><b>${brand(s.provider)}</b><button id="projectMove" aria-haspopup="dialog" hidden></button>
+    <button id="parentMove" aria-haspopup="dialog" hidden>${icon("attach",15)}Gắn vào phiên cha</button>
+    <span class="sessionRole${s.orphan?" orphan":""}">${sessionList.badge(s)}</span>
     <span class="status ${s.status==="error"?"error":s.status==="done"||isRecent(s)?"":"quiet"}"><i class="dot"></i>${state}</span>
     <time>${day(s.start)} ${clock(s.start)} → ${day(s.start)===day(s.end)?"":day(s.end)} ${clock(s.end)}</time>${copy(s.id,"Sao chép ID")}</div>`;
+  $("openChat").hidden=$("newChat").hidden||!!s.orphan;
+  projectUI.toolbar();
+  $("openChat").onclick=()=>sessionList.openChat(s.id);
   $("rename").onclick=()=>{
     $("titleForm").dataset.id=s.id;
     $("sessionTitle").value=displayTitle(s);
@@ -142,97 +172,30 @@ function headline(){
   const est=trace.nodes.some(n=>n.warnings.some(w=>w.includes("ước tính")));
   const stat=(i,label,value,sub,warn=false,title="")=>`<div class="stat" title="${esc(title)}"><div class="statlabel">${icon(i,16)}${label}</div><strong>${value}</strong><small class="${warn?"warning":""}">${sub}</small></div>`;
   $("metrics").innerHTML=stat("token","Tổng token",fmt(s.total),s.partial?"Dữ liệu chưa đầy đủ":u?.total?`${(u.read*100/u.total).toFixed(1).replace(".",",")}% đọc từ cache`:"Chưa có dữ liệu",s.partial,u?`Mới ${fmt(u.input)} · Đọc cache ${fmt(u.read)} · Ghi cache ${fmt(u.write)} · Đầu ra ${fmt(u.output)}`:"")
-   +stat("clock","Thời gian xử lý",duration(s.ms),est?"Có khoảng ước tính":`${fmt(s.turns)} lượt ở phiên gốc`,est,`${fmt(s.ms)} ms · Từ đầu đến cuối ${duration(s.end-s.start)}`)
-   +stat("agent","Agent con",s.count-1,s.unresolved?`${s.unresolved} lệnh chưa nối ID`:`${fmt(s.requests)} bản ghi token`,!!s.unresolved)
+   +stat("clock","Thời gian xử lý",duration(s.ms),est?"Có khoảng ước tính":`${fmt(s.turns)} lượt ở ${s.orphan?"agent con":"phiên gốc"}`,est,`${fmt(s.ms)} ms · Từ đầu đến cuối ${duration(s.end-s.start)}`)
+   +stat("agent",s.branches?.some(b=>b.manual)?"Phiên con":"Agent con",s.count-1,s.unresolved?`${s.unresolved} lệnh chưa nối ID`:`${fmt(s.requests)} bản ghi token`,!!s.unresolved)
    +stat("tool","Lần gọi công cụ",fmt(s.tools),s.errors?`${fmt(s.errors)} sự kiện lỗi`:"Chưa ghi nhận lỗi",!!s.errors);
 }
 const kinds={llm:"token",tool:"tool",agent:"agent",bridge:"link",skill:"skill",turn:"clock"};
 const roles={"ai-implementer":"Lập trình","ai-reviewer":"Review mã","ai-planner":"Lập kế hoạch","web-fetch":"Đọc trang web","general-purpose":"Agent tổng hợp"};
 const role=n=>Object.hasOwn(roles,n.label)?roles[n.label]:n.label?.replaceAll("_"," ") || brand(n.provider);
-function nodeName(n){
-  if(n.id===trace.summary.id)return displayTitle(trace.summary);
-  const name=n.title || role(n);
-  const peers=trace.nodes.filter(x=>x.parent && (x.title || role(x))===name);
-  return peers.length>1?name+" "+(peers.indexOf(n)+1):name;
+let nodesById=new Map(), peerNames=new Map();
+function indexNames(){
+  nodesById=new Map(trace.nodes.map(n=>[n.id,n]));
+  peerNames=sessionList.names(trace.nodes.filter(n=>n.parent));
 }
+const nodeName=n=>n.id===trace.summary.id?displayTitle(trace.summary):peerNames.get(n.id)||n.title||role(n);
 const agentName=n=>n.parent?nodeName(n):brand(n.provider);
-const byId=id=>trace.nodes.find(n=>n.id===id);
-const nodeEvents=n=>n.turns.flatMap(t=>t.events);
-function inspect(n){
-  const u=n.usage;
-  const fields=[["input","Đầu vào mới","#5261d9"],["read","Đọc cache","#25a49a"],["write","Ghi cache","#efac47"],["output","Đầu ra","#9570db"]];
-  const title=esc(nodeName(n));
-  $("inspector").innerHTML=`<div class="tile-name">${logo(n.provider)}<b title="${title}">${title}</b>${copyInspector(n)}</div>
-    <div class="sid">${n.model||"Chưa rõ model"}</div>
-    <h3>Token riêng <span style="float:right">${fmt(u?.total)}</span></h3>
-    <div class="stack">${fields.map(([key,,color])=>u?.[key]?`<i style="flex:${u[key]};background:${color}"></i>`:"").join("")}</div>
-    ${fields.map(([key,name,color])=>`<div class="tokenrow"><i style="background:${color}"></i>${name}<b>${fmt(u?.[key])}</b></div>`).join("")}
-    ${u?.reasoning?`<div class="tokenrow">↳ Trong đó, suy luận<b>${fmt(u.reasoning)}</b></div>`:""}
-    <div class="detailrow"><div title="${fmt(n.ms)} ms">Xử lý riêng<strong>${duration(n.ms)}</strong></div><div>Công cụ<strong>${fmt(n.tools)}</strong></div><div>Lỗi<strong>${fmt(n.errors)}</strong></div></div>
-    ${n.warnings.length?`<div class="warning">${n.warnings.map(esc).join(" ")}</div>`:""}`;
-}
-function copyInspector(n){
-  return `<span class="sid push" style="margin:0 0 0 auto">${copy(n.id,"ID")}</span>`;
-}
-function graph(){
-  const n=byId(focusId)||trace.nodes[0];
-  inspect(n);
-  const family=[];
-  for(let p=byId(n.parent);p;p=byId(p.parent))family.unshift(p);
-  $("crumbs").innerHTML=family.map(p=>`<button data-node="${p.id}">${icon("left",13)}<span>${esc(nodeName(p))}</span></button>`).join("")+(family.length?" / "+esc(nodeName(n)):"");
-  const branches=trace.nodes.filter(c=>c.parent===n.id).map(child=>({child}));
-  const tools=new Map();
-  for(const e of nodeEvents(n)){
-    if(e.target && byId(e.target)?.parent===n.id)continue;
-    const key=toolKey(e);
-    const group=tools.get(key)||{key,e,count:0,ms:0,measured:0};
-    group.count++;
-    if(e.start!=null && e.end!=null){group.ms+=Math.max(0,e.end-e.start);group.measured++}
-    tools.set(key,group);
-  }
-  const weight=x=>x.e.unresolved||x.e.ref?3:x.e.kind==="skill"?2:x.e.kind==="llm"?0:1;
-  branches.push(...Array.from(tools.values()).sort((a,b)=>weight(b)-weight(a)||b.count-a.count));
-  const pages=Math.max(1,Math.ceil(branches.length/4));
-  page=Math.min(page,pages-1);
-  $("pager").innerHTML=pages<=1?"":`<button class="icon" id="prev" aria-label="Nhánh trước" ${page===0?"disabled":""}>${icon("left")}</button>${page+1} / ${pages}<button class="icon" id="next" aria-label="Nhánh sau" ${page+1===pages?"disabled":""}>${icon("right")}</button>`;
-  if(pages>1){$("prev").onclick=()=>{page--;graph()};$("next").onclick=()=>{page++;graph()}}
-  const out=branches.slice(page*4,page*4+4);
-  const width=$("graph").clientWidth;
-  const tree=width<480;
-  $("graph").classList.toggle("tree",tree);
-  $("graph").style.height=tree?(112+out.length*74)+"px":"";
-  const box=tree?width-24:Math.min(242,width*.39), right=tree?width-64:Math.min(255,width*.41);
-  const margin=tree?12:Math.max(9,(width-box-right-Math.min(154,width*.135))/2);
-  const x1=margin+box,x2=width-margin-right,mid=(x1+x2)/2;
-  const title=esc(nodeName(n));
-  let html=`<button data-node="${n.id}" class="tile root ${n.provider}" style="left:${out.length?margin:(width-box)/2}px;width:${box}px;top:${tree?"56px":"50%"}" title="${title}">
-    <div class="tile-name">${logo(n.provider)}<b>${title}</b><span class="tag push">${n.parent?"AGENT":"GỐC"}</span></div>
-    <div class="nodemeta">${n.model||brand(n.provider)}</div>
-    <div class="numbers">${compact(n.usage?.total)} tok · ${duration(n.ms)}</div>
-    <div class="nodemeta">${n.turns.length} lượt · ${fmt(n.tools)} lần gọi</div></button>`;
-  let lines="";
-  const height=$("graph").clientHeight;
-  out.forEach(({child,key,e,count,ms,measured},i)=>{
-    const y=tree?148+i*74:height/2+(i-(out.length-1)/2)*Math.min(height/4,100);
-    const color=child?.provider||"tool";
-    const stroke=e?.unresolved?"#c7973c":child?"var(--"+color+")":"#9287d6";
-    const edge=tree?`M27 ${i?y-84:103}V${y-10}Q27 ${y} 37 ${y}H${x2-5}`:
-      `M${x1} ${height/2} C${mid} ${height/2} ${mid} ${y} ${x2-5} ${y}`;
-    lines+=`<path d="${edge}" stroke="${stroke}" stroke-opacity=".72" stroke-width="1.6" fill="none" ${e?.unresolved?'stroke-dasharray="4 3"':""}/><path d="M${x2-8} ${y-4}l7 4-7 4" fill="${stroke}"/>`;
-    const info=child?`${compact(child.usage?.total)} tok · ${duration(child.ms)}${child.turns.at(-1)?.status==="error"?" · Lỗi":""}`:
-      e.unresolved?`${fmt(count)} lần · Chưa nối ID`:e.ref?"Phiên dùng lại · mở riêng":e.kind==="llm"?`${fmt(count)} bản ghi token`:
-      `${fmt(count)} lần${measured?" · "+duration(ms)+" cộng dồn":""}`;
-    const linked=e?.ref && catalog.find(s=>s.id===e.ref);
-    const name=esc(child?nodeName(child):linked?displayTitle(linked):e.kind==="bridge"?brand(e.name.toLowerCase()):e.name);
-    const attrs=child?`data-node="${child.id}"`:e.ref?`data-ref="${e.ref}"`:`data-key="${esc(key)}"`;
-    html+=`<button class="tile ${color} ${e?.unresolved?"problem":""} ${chosen===key?"active":""}" ${attrs} style="right:${margin}px;width:${right}px;top:${y}px" title="${name} · ${info}">
-      <div class="tile-name">${child?logo(color):`<span class="glyph">${icon(kinds[e.kind],15)}</span>`}<b>${name}</b><span class="push"></span>${child?icon("right",15):`<span class="tag">${e.unresolved?"?":e.kind==="skill"?"SKILL":e.kind==="llm"?"LLM":"× "+fmt(count)}</span>`}</div>
-      <div class="nodemeta">${info}</div></button>`;
-  });
-  $("graph").innerHTML=`<svg aria-hidden="true">${lines}</svg>`+html;
+const byId=id=>nodesById.get(id);
+function graph(){window.sessionTree.show(trace)}
+function showEvents(id,key,turn){
+  filters(id);chosen=key;limit=80;
+  $("turn").value=turn==null?"all":String(turn);
+  $("kind").value="all";timeline();
+  document.querySelector(".timeline").scrollIntoView({block:"start"});
 }
 function filters(owner){
-  $("owner").innerHTML='<option value="all">Mọi agent</option>'+trace.nodes.map(n=>`<option value="${n.id}">${esc(n.parent?nodeName(n):brand(n.provider)+" · Phiên gốc")}</option>`).join("");
+  $("owner").innerHTML='<option value="all">Mọi agent</option>'+trace.nodes.map(n=>`<option value="${n.id}">${esc(n.parent?nodeName(n):brand(n.provider)+" · "+sessionList.badge(trace.summary))}</option>`).join("");
   $("owner").value=owner;
   turns();
 }
@@ -241,7 +204,13 @@ function turns(){
   $("turn").hidden=!n || n.turns.length<2;
   $("turn").innerHTML='<option value="all">Mọi lượt</option>'+(n?.turns.map((t,i)=>`<option value="${i}">Lượt ${i+1} · ${clock(t.start)}</option>`).join("")||"");
 }
-function toolKey(e){return [e.kind,e.name,e.ref,e.unresolved].join("|")}
+function toolKey(e){
+  const target=!e.unresolved&&["agent","bridge"].includes(e.kind)?e.target:null;
+  return [e.kind,e.name,e.ref,e.unresolved,target,e.viaExec,e.ephemeral,e.initialize].join("|");
+}
+const cliRoute=(n,e)=>brand(n.provider)+(e.viaExec?" → exec":"")+" → "+(n.provider==="codex"?"Claude":"Codex");
+const cliState=e=>e.initialize?"Khởi tạo CLI":e.ephemeral?"Không lưu phiên":e.ref?"Phiên liên kết":
+  e.unresolved?(e.target?"Thiếu log đích":"Thiếu ID"):"";
 function timeline(){
   const owner=$("owner").value, turn=$("turn").value, kind=$("kind").value;
   const rows=[];
@@ -261,10 +230,10 @@ function timeline(){
         rows.push({n,i,e,ts:t.start,ms:t.ms});
         return;
       }
-      for(const e of t.events){
+      for(const [j,e] of t.events.entries()){
         if(chosen && chosen!==toolKey(e))continue;
         if(kind!=="all" && !(kind==="error"?e.error:kind==="agent"?["agent","bridge"].includes(e.kind):kind===e.kind))continue;
-        rows.push({n,i,e,ts:e.start??e.end,ms:e.start!=null && e.end!=null?e.end-e.start:null});
+        rows.push({n,i,j,e,ts:e.start??e.end,ms:e.start!=null && e.end!=null?e.end-e.start:null});
       }
       if(t.status==="error" && !chosen && ["all","error"].includes(kind))
         rows.push({n,i,e:{name:"Kết thúc lượt",kind:"tool",error:true},ts:t.end,ms:t.end-t.start});
@@ -276,14 +245,16 @@ function timeline(){
   $("selection").hidden=!chosen;
   $("selection").innerHTML=chosen?`<button id="clear">${esc(chosen.split("|")[1])} ${icon("close",14)}</button>`:"";
   if(chosen)$("clear").onclick=()=>{chosen=null;graph();timeline()};
-  $("rows").innerHTML=rows.slice(0,limit).map(({n,i,e,ts,ms})=>{
+  $("rows").innerHTML=rows.slice(0,limit).map(({n,i,j,e,ts,ms})=>{
     const target=byId(e.target);
-    const sub=e.kind==="turn"?`<button data-turn="${i}" data-agent="${n.id}">Chi tiết →</button>`:e.ref?`<button data-ref="${e.ref}">↗ Mở phiên</button>`:target?`<button data-node="${target.id}">→ ${esc(nodeName(target))}</button>`:e.unresolved?" · Chưa nối ID":"";
+    const linked=e.ref&&e.target&&familyTree.rootOf(e.target)===e.ref?e.target:e.ref;
+    const sub=e.kind==="turn"?`<button data-turn="${i}" data-agent="${n.id}">Chi tiết →</button>`:e.ref?`<button data-ref="${esc(linked)}">↗ Mở phiên</button>`:target?`<button data-node="${target.id}">→ ${esc(nodeName(target))}</button>`:cliState(e)?" · "+cliState(e):"";
+    const action=e.kind==="bridge"?cliRoute(n,e):esc(e.name);
     const u=e.usage;
     const tooltip=u?`Mới ${fmt(u.input)} · Đọc cache ${fmt(u.read)} · Ghi cache ${fmt(u.write)} · Đầu ra ${fmt(u.output)}`:"";
     return `<tr><td title="${day(ts)} ${clock(ts)}.${String(ts%1000).padStart(3,"0")} · ${e.start==null?"Kết thúc":"Bắt đầu"}">${day(trace.summary.start)!==day(trace.summary.end)?day(ts).slice(0,5)+" ":""}${clock(ts)}</td>
       <td><button class="row" data-node="${n.id}" title="${esc(nodeName(n))}"><i class="dot ${n.provider}"></i>${esc(agentName(n))}</button></td><td>${i+1}</td>
-      <td><div class="row ${e.error?"error":""}"><span class="glyph ${e.kind==="llm"?n.provider:"tool"}">${icon(kinds[e.kind],14)}</span>${e.kind==="skill"?"Skill · ":""}${e.kind==="bridge"?(target?"Gọi CLI":"Gọi "+brand(e.name.toLowerCase())):esc(e.name)}${e.error?" · Lỗi":""}${sub}</div></td>
+      <td><div class="row ${e.error?"error":""}">${j==null?"":'<button class="treeEvent" title="Xem trên bản đồ" data-map-owner="'+esc(n.id)+'" data-map-turn="'+i+'" data-map-index="'+j+'">'}<span class="glyph ${e.kind==="llm"?n.provider:"tool"}">${icon(kinds[e.kind],14)}</span>${e.kind==="skill"?"Skill · ":""}${action}${e.error?" · Lỗi":""}${j==null?"":"</button>"}${sub}</div></td>
       <td title="${ms==null?"Thiếu mốc thời gian":fmt(ms)+" ms"}">${ms==null?"":`<span class="duration"><i style="width:${Math.max(2,ms*100/max)}%"></i></span>`}${duration(ms)}</td><td title="${tooltip}">${fmt(u?.total)}</td></tr>`;
   }).join("")||'<tr><td colspan="6" class="empty">Không có sự kiện phù hợp.</td></tr>';
   $("more").hidden=rows.length<=limit;
@@ -300,19 +271,61 @@ async function read(url){
 }
 function notice(text){$("notice").hidden=!text;$("notice").textContent=text}
 async function select(id,refresh=false){
-  const ticket=++selection;
-  const next=await read("/api/session?id="+encodeURIComponent(id));
+  const ticket=++selection, tree=familyTree;
+  const root=tree.rootOf(id), ids=tree.members(root), parts=[];
+  if(!ids.length)throw Error("Không tìm thấy phiên.");
+  // Bound concurrent requests on a phone, even for a deeply nested manual tree.
+  let cursor=0;
+  await Promise.all(Array.from({length:Math.min(ids.length,4)},async()=>{
+    while(cursor<ids.length&&ticket===selection){
+      const i=cursor++,part=await read("/api/session?id="+encodeURIComponent(ids[i]));
+      if(part.summary.id!==ids[i])throw Error("Dữ liệu phiên đã thay đổi.");
+      parts[i]=part;
+    }
+  }));
   if(ticket!==selection)return;
+  const next=tree.merge(root,parts);
   const oldOwner=$("owner").value, oldTurn=$("turn").value;
-  trace=next;
-  if(!refresh){focusId=id;page=0;chosen=null;limit=80;$("kind").value="all";window.scrollTo(0,0)}
-  if(!byId(focusId))focusId=id;
-  $("detail").hidden=false;$("empty").hidden=true;
+  trace=next;loadedSummary=JSON.stringify(tree.summary(root));indexNames();
+  if(!refresh)projectUI.reveal(root);
+  if(!refresh){chosen=null;limit=80;$("kind").value="all";window.scrollTo(0,0)}
+  $("detail").hidden=false;$("empty").hidden=true;$("projectFill").hidden=true;
   filters(refresh&&byId(oldOwner)?oldOwner:"all");
   if(refresh&&[...$("turn").options].some(o=>o.value===oldTurn))$("turn").value=oldTurn;
   list();headline();graph();timeline();
-  if(!refresh)history.replaceState(null,"","#"+id);
+  if(!refresh)history.replaceState(null,"","#"+root);
+  if(!refresh&&id!==root&&byId(id))window.sessionTree.focus(id);
 }
+function emptyGroup(){
+  selection++;window.sessionTree.reset();trace=null;loadedSummary="";list();
+  $("detail").hidden=true;$("empty").hidden=false;
+  const project=projectUI.current()!=="all";
+  $("emptyTitle").textContent=project?projectUI.title():"Chưa tìm thấy phiên trong "+$("scope").textContent+".";
+  $("emptyText").textContent=project?"Chưa có phiên trong nhóm này.":remote?"Chờ máy nguồn đồng bộ dữ liệu.":"Mở Codex hoặc Claude Code trong thư mục project. Phiên sẽ xuất hiện khi CLI ghi log.";
+  $("projectFill").hidden=!catalog.length||!projectUI.canFill();
+  if(project)history.replaceState(null,"",location.pathname+location.search);
+}
+async function reconcileProject(event){
+  list();projectUI.toolbar();
+  const attached=event?.detail?.child;
+  if(attached){
+    try{
+      const root=familyTree.rootOf(attached);
+      await select(root);
+      if(trace?.summary.id!==root)return;
+      if(byId(attached)&&($("treeDialog").open||!$("agentChat").open&&attached!==root))window.sessionTree.focus(attached);
+      sessionList.scrollToSession(attached);
+    }catch{notice("Đã lưu quan hệ. Hãy tải lại để xem cây phiên mới.")}
+    return;
+  }
+  if($("agentChat").open)return;
+  if(trace&&projectUI.matches(trace.summary.id))return;
+  const first=catalog.find(s=>projectUI.matches(s.id));
+  if(!first){emptyGroup();return}
+  try{await select(first.id)}catch{notice("Chưa tải được phiên trong dự án này.")}
+}
+document.addEventListener("projectchange",reconcileProject);
+$("agentChat").addEventListener("close",reconcileProject);
 async function update(force=false){
   if(fetching)return;
   fetching=true;
@@ -320,22 +333,28 @@ async function update(force=false){
   $("retry").disabled=true;
   try{
     const data=await read("/api/sessions");
+    const projects=JSON.stringify([data.scope,data.projects?.version,!!data.canEditProjects]);
+    const changed=data.revision!==version||projects!==projectRevision||force;
+    if(changed)nativeCatalog=data.sessions;
     $("scope").textContent=data.scope;
     overview(data);
     const missing=Object.keys(data.sources||{}).filter(k=>!data.sources[k]);
     notice([missing.length?"Thiếu nguồn log "+missing.map(brand).join(", "):"",data.failed?`${data.failed} file chưa đọc được.`:""].filter(Boolean).join(" · "));
-    if(data.revision===version&&!force&&trace)return;
-    catalog=data.sessions;
-    const id=trace?.summary.id||location.hash.slice(1);
-    const current=catalog.find(s=>s.id===id)||catalog[0];
-    if(!force && current && JSON.stringify(current)===JSON.stringify(trace?.summary))list();
-    else if(current)await select(current.id,trace?.summary.id===current.id);
-    else{
-      trace=null;list();$("detail").hidden=true;$("empty").hidden=false;
-      $("emptyTitle").textContent=`Chưa tìm thấy phiên trong ${data.scope}.`;
-      $("emptyText").textContent="Mở Codex hoặc Claude Code trong thư mục project. Phiên sẽ xuất hiện khi CLI ghi log.";
+    if(!changed)return;
+    document.dispatchEvent(new Event("catalogchange"));
+    const [requested,section,child]=location.hash.slice(1).split("/");
+    const id=familyTree.rootOf(trace?.summary.id||requested);
+    const showCall=!trace&&section==="cli";
+    if(!trace&&requested&&catalog.some(s=>s.id===id))projectUI.reveal(id);
+    const current=catalog.find(s=>s.id===id&&projectUI.matches(s.id))||catalog.find(s=>projectUI.matches(s.id));
+    if(!force && current && JSON.stringify(current)===loadedSummary)list();
+    else if(current){
+      await select(current.id,trace?.summary.id===current.id);
+      if(showCall&&current.id===id&&trace?.summary.id===id)window.sessionTree.openCall(child);
+      else if(requested&&requested!==id&&current.id===id&&byId(requested))window.sessionTree.focus(requested);
     }
-    version=data.revision;
+    else emptyGroup();
+    version=data.revision;projectRevision=projects;
   }catch{unavailable()}
   finally{fetching=false;$("refresh").classList.remove("busy");$("retry").disabled=false}
 }
@@ -352,15 +371,14 @@ document.addEventListener("click",async event=>{
     try{await navigator.clipboard.writeText(d.copy);const prev=b.innerHTML;b.innerHTML=icon("check");setTimeout(()=>b.innerHTML=prev,1100)}
     catch{prompt("ID phiên",d.copy)}
   }else if(d.turn!==undefined){
-    filters(d.agent);$("turn").value=d.turn;$("kind").value="all";limit=80;timeline();
-    document.querySelector(".timeline").scrollIntoView({block:"start"});
-  }else if(d.node||d.key){
-    const fromTable=b.closest("table");
-    if(d.node){focusId=d.node;page=0}
-    chosen=d.key||null;limit=80;$("kind").value="all";
-    filters(focusId);graph();timeline();
-    if(d.key)document.querySelector(".timeline").scrollIntoView({block:"nearest"});
-    else if(fromTable)$("workspace").scrollIntoView({block:"center"});
+    showEvents(d.agent,null,+d.turn);
+  }else if(d.node){
+    chosen=null;limit=80;$("kind").value="all";
+    filters(d.node);timeline();window.sessionTree.focus(d.node);
+    $("sessionMap").scrollIntoView({block:"center"});
+  }else if(d.mapOwner){
+    window.sessionTree.event(d.mapOwner,+d.mapTurn,+d.mapIndex);
+    $("sessionMap").scrollIntoView({block:"center"});
   }
 });
 $("query").oninput=list;
@@ -391,12 +409,11 @@ $("live").onclick=()=>{
 $("refresh").onclick=$("retry").onclick=()=>update(true);
 $("menu").onclick=()=>drawer(!$("sidebar").classList.contains("open"));
 $("closeMenu").onclick=$("scrim").onclick=()=>{drawer(false);$("menu").focus()};
-document.addEventListener("keydown",e=>{if(e.key==="Escape"&&!$("scrim").hidden)$("closeMenu").click()});
+document.addEventListener("keydown",e=>{if(e.key==="Escape"&&!$("scrim").hidden&&!$("projectDialog").open)$("closeMenu").click()});
 matchMedia("(max-width:1010px)").addEventListener("change",()=>drawer(false));
 $("help").onclick=()=>$("guide").showModal();
 $("dismiss").onclick=()=>$("guide").close();
-new ResizeObserver(()=>{if(trace)graph()}).observe($("graph"));
-setInterval(()=>{if(!document.hidden){syncTime();if(running)update()}},5000);
+setInterval(()=>{if(!document.hidden){syncTime();if(running&&!$("agentChat").open)update()}},5000);
 document.addEventListener("visibilitychange",()=>{if(running&&!document.hidden)update()});
 window.addEventListener("offline",unavailable);
 window.addEventListener("online",()=>{if(running)update(true)});

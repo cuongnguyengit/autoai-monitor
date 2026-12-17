@@ -3,14 +3,19 @@ from __future__ import annotations
 
 import json
 import re
+import shlex
 from pathlib import Path
 
 from .common import safe, timestamp
 from .codex_titles import topic
+from .claude_invocation import python_claude_call
+from .project_hints import ProjectHints
 
 
 _CLAUDE = re.compile(
-    r"""^\s*(?:&\s*)?(?:['"](?:[^'"\r\n]+[\\/])?|(?:[^\s"';&|]+[\\/])?)claude(?:\.exe|\.cmd|\.ps1)?['"]?(?=\s|$)""",
+    r"""^\s*(?:\$\w+\s*=\s*)?(?:&\s*)?(?:(?P<quote>['"])(?:[^'"\r\n]+[\\/])?|(?:[^\s"';&|]+[\\/])?)"""
+    r"""(?:claude(?:\.exe|\.cmd|\.ps1)?|(?P<router>cc-account(?:\.exe)?))(?(quote)(?P=quote))"""
+    r"""(?(router)\s+(?:terminal|run\s+auto))(?=\s|$)""",
     re.I,
 )
 _MANAGEMENT = re.compile(
@@ -22,8 +27,7 @@ _MANAGEMENT = re.compile(
 _PIPE_PART = re.compile(
     r"""(?ims)@'\r?\n.*?^'@|@"\r?\n.*?^"@|<\#.*?\#>|\#[^\r\n]*"""
     r"""|[`\\].|'(?:''|[^'])*'|"(?:[`\\].|[^"`\\])*" """
-    r"""|(?<!\|)\|(?!\|)\s*(?:&\s*)?(?P<cli>claude(?:\.exe|\.cmd|\.ps1)?)(?=\s+(?:-p|--print)(?:\s|$))"""
-    r"""|(?P<separator>[;|\r\n])""",
+    r"""|(?P<separator>[;|\r\n]|&&)""",
     re.X,
 )
 _SKILL = re.compile(
@@ -31,6 +35,13 @@ _SKILL = re.compile(
     re.I,
 )
 _SHELL_TOOLS = {"exec_command", "shell", "shell_command", "powershell", "bash"}
+_EXEC_ID = re.compile(r"""--session-id(?:=|\s+)["']?([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\b""", re.I)
+
+
+def _exec_id(text):
+    """For de-duplicating a yielded exec only, never for inferring a session target."""
+    matches = set(_EXEC_ID.findall(text)) if isinstance(text, str) else set()
+    return matches.pop().lower() if len(matches) == 1 else None
 
 
 def _command(value):
@@ -39,34 +50,44 @@ def _command(value):
         return value
     if not isinstance(value, list) or not value or not all(isinstance(s, str) for s in value):
         return ""
-    if _CLAUDE.match(value[0]):
-        return " ".join(value)
+    if re.search(r"(?:^|[\\/])(?:claude(?:\.exe|\.cmd|\.ps1)?|cc-account(?:\.exe)?)$", value[0], re.I):
+        return shlex.join(value)
     if re.search(r"(?:^|[\\/])(?:pwsh|powershell|bash|sh|zsh|cmd)(?:\.exe)?$", value[0], re.I):
         if len(value) >= 3 and value[-2].lower() in {"-c", "-lc", "-command", "/c"}:
             return value[-1]
     return ""
 
 
-def _piped_claude(cmd):
-    if "|" not in cmd or "claude" not in cmd.lower():
+def _claude_call(cmd):
+    """Inspect shell command positions only. Quoted examples and comments are not calls."""
+    if not re.search(r"claude|cc-account", cmd, re.I):
         return ""
-    start = None
+    start, found = 0, []
+    def consider(end):
+        part = cmd[start:end].strip()
+        match = _CLAUDE.match(part)
+        if not match or _MANAGEMENT.match(part[match.end():]):
+            return
+        args = part[match.end():]
+        if (start or match["router"]) and not re.search(r"(?:^|\s)(?:-p|--print)(?=\s|$)", args):
+            return
+        found.append(part)
     for token in _PIPE_PART.finditer(cmd):
-        if token.lastgroup == "cli":
-            if start is not None:
-                return ""  # Do not attach one result to two different commands.
-            start = token.start("cli")
-        elif start is not None and token.lastgroup == "separator":
-            return cmd[start:token.start()]
-    return cmd[start:] if start is not None else ""
+        if token.lastgroup == "separator":
+            consider(token.start())
+            start = token.end()
+    consider(len(cmd))
+    # Never assign the output of a multi-invocation script to just one child.
+    return found[0] if len(found) == 1 else ""
 
 
 def _classify(event, cmd):
-    match = _CLAUDE.match(cmd)
-    if match and not _MANAGEMENT.match(cmd[match.end():]):
-        event.update(kind="bridge", name="claude", _command=cmd)
-    elif command := _piped_claude(cmd):
+    if command := _claude_call(cmd) or python_claude_call(cmd):
         event.update(kind="bridge", name="claude", _command=command)
+        if ("--no-session-persistence" in command and "--input-format" in cmd and
+                "stream-json" in cmd and "control_request" in cmd and "initialize" in cmd and
+                not re.search(r"\buser\b", cmd, re.I)):
+            event["initialize"] = True
     elif match := _SKILL.match(cmd):
         event.update(kind="skill", name=safe(match[1], "skill"))
 
@@ -102,16 +123,23 @@ def _usage(raw):
     }
 
 
-def _tool_event(p, ts, turn, pending):
+def _tool_event(p, ts, turn, pending, hints, cwd):
     typ, cid = p.get("type"), safe(p.get("call_id"))
     if typ in ("function_call", "custom_tool_call"):
         name = safe(p.get("name"), "tool")
         namespace = safe(p.get("namespace"))
         event = dict(kind="agent" if name == "spawn_agent" else "tool",
                      name=f"{namespace}.{name}" if namespace else name, start=ts, end=None)
+        if name == "exec" and (marker := _exec_id(p.get("input"))):
+            event["_exec_id"] = marker
         if name.lower() in _SHELL_TOOLS:
             args = _object(p.get("arguments"))
+            hints.tool(args, cwd)
             _classify(event, _command(args.get("cmd") or args.get("command")))
+            if event["kind"] == "bridge" and name.lower() == "exec_command":
+                event["viaExec"] = True
+        elif name.lower() in ("read_file", "list_dir", "grep_files", "view_image"):
+            hints.tool(_object(p.get("arguments")), cwd)
         turn["events"].append(event)
         if cid:
             pending[cid] = event
@@ -123,8 +151,14 @@ def _tool_event(p, ts, turn, pending):
         if event["end"] is None:
             event["end"] = ts
         output = p.get("output")
-        if event["kind"] == "bridge" and not event.get("_result"):
-            event["_result"] = _result(output)
+        if event.get("_exec_id") and isinstance(output, str) and output.startswith("Script running with cell ID"):
+            event["_yielded"] = True
+        if event["kind"] == "bridge":
+            result = _result(output)
+            if not event.get("_result"):
+                event["_result"] = result
+            elif result and result != event["_result"]:
+                event["_result"] = [event["_result"], result]
         if event["kind"] == "agent" and "target" not in event:
             if target := safe(_object(output).get("agent_id")):
                 event["target"] = target
@@ -152,11 +186,20 @@ def _completed(p, ts, turn, pending):
             return
         if nested["kind"] == "bridge":
             nested["_result"] = _result(item.get("aggregated_output"))
+            if str(item.get("id", "")).startswith("exec-"):
+                nested["viaExec"] = True
+            # An exec can yield before its shell even starts. Only coalesce that
+            # wrapper when the recorded command carries the very same explicit ID.
+            if event is None and (marker := _exec_id(nested["_command"])):
+                matches = [e for e in turn["events"] if e.get("_yielded") and
+                           e.get("_exec_id") == marker and e["kind"] == "tool"]
+                if len(matches) == 1:
+                    event = matches[0]
         if event is None:
             start = nested["start"]
             pool = turn["events"] if start is not None else pending.values()
             candidates = [e for e in pool
-                          if (e["name"] == "exec" or e["name"] in _SHELL_TOOLS
+                          if (e["name"].rsplit(".", 1)[-1] in (_SHELL_TOOLS | {"exec"})
                               or e.get("_command") == nested.get("_command", ""))
                           and (start is None or (e["start"] is not None and e["start"] <= start
                                                  and (e["end"] is None or start <= e["end"])))]
@@ -167,6 +210,9 @@ def _completed(p, ts, turn, pending):
         elif nested["kind"] == "tool":
             event["error"] = True
         else:
+            if nested["kind"] == "bridge" and (event["name"] in ("exec","exec_command") or
+                                                event["name"].endswith(".exec")):
+                nested["viaExec"] = True
             nested["start"] = nested["start"] or event["start"]
             event.update(nested)
 
@@ -196,15 +242,23 @@ def _lines(stream, meta, continuations, warnings):
             yield from _segment(extra, header)
 
 
-def parse(path: Path, *, continuations=()) -> dict | None:
+def parse(path: Path, *, continuations=(), root: Path | None = None) -> dict | None:
     """Parse chronological segments as one thread, sharing usage and pending calls."""
     with path.open("rb") as stream:
         meta = _header(stream)
         thread = safe(meta.get("id"))
         if not thread:
             return None
-        spawn = _object(_object(_object(meta.get("source")).get("subagent")).get("thread_spawn"))
-        parent = safe(meta.get("parent_thread_id")) or safe(spawn.get("parent_thread_id"))
+        cwd = meta.get("cwd", "")
+        hints = ProjectHints(root or cwd)
+        source = _object(meta.get("source"))
+        subagent = source.get("subagent") or source.get("subAgent")
+        spawn = _object(_object(subagent).get("thread_spawn"))
+        parent = next((p for p in (safe(meta.get("parent_thread_id")), safe(spawn.get("parent_thread_id")))
+                       if p and p != thread), "")
+        # Forked conversations can also share session_id or forked_from_id.
+        # Only an explicit subagent source establishes an unparented child.
+        orphan = not parent and isinstance(subagent, (str, dict)) and bool(subagent)
         label = safe(meta.get("agent_path") or spawn.get("agent_path")).rsplit("/", 1)[-1]
         fallback = None
         turns, warnings, pending, by_id = [], [], {}, {}
@@ -223,7 +277,7 @@ def parse(path: Path, *, continuations=()) -> dict | None:
             p = row["payload"]
             typ = row.get("type")
             kind = p.get("type") if typ in ("event_msg", "response_item") else typ
-            if (fallback is None and not parent and kind == "message" and p.get("role") == "user"
+            if (fallback is None and not parent and not orphan and kind == "message" and p.get("role") == "user"
                     and p.get("thread_id", thread) == thread and isinstance(p.get("content"), list)):
                 for block in p["content"]:
                     text = block.get("text") if isinstance(block, dict) else None
@@ -254,6 +308,9 @@ def parse(path: Path, *, continuations=()) -> dict | None:
                 turn["end"] = max(turn["end"], ts)
             if kind in ("turn_context", "token_usage_record"):
                 model = safe(p.get("model"), model)
+            if kind == "turn_context" and isinstance(p.get("cwd"), str):
+                cwd = p["cwd"]
+                hints.add(cwd)
             if kind in ("task_complete", "turn_aborted"):
                 duration = _num(p.get("duration_ms"))
                 if duration and turn["start"] == ts:
@@ -289,15 +346,23 @@ def parse(path: Path, *, continuations=()) -> dict | None:
                 if usage["total"]:
                     turn["_legacy"].append(dict(kind="llm", name=model, start=None, end=ts, usage=usage))
             elif kind == "item_completed":
+                hints.codex_item(_object(p.get("item")), cwd)
                 _completed(p, ts, turn, pending)
             elif typ == "response_item":
-                _tool_event(p, ts, turn, pending)
+                _tool_event(p, ts, turn, pending, hints, cwd)
         if bad:
             warnings.append(f"Bỏ qua {bad} dòng log thiếu hoặc lỗi.")
         for turn in turns:
+            for event in turn["events"]:
+                event.pop("_exec_id", None)
+                event.pop("_yielded", None)
             legacy = turn.pop("_legacy")
             if not turn.pop("_native") and legacy:
                 turn["events"].extend(legacy)
                 turn["events"].sort(key=lambda e: e["start"] or e["end"] or 0)
-        return dict(id=thread, provider="codex", parent=parent or None, cwd=meta.get("cwd", ""),
-                    title=fallback or "", label=label or "Codex", model=model, turns=turns, warnings=warnings)
+        raw = dict(id=thread, provider="codex", parent=parent or None, cwd=meta.get("cwd", ""),
+                   title=fallback or "", label=label or "Codex", model=model, turns=turns, warnings=warnings,
+                   projectHints=hints.result())
+        if orphan:
+            raw["orphan"] = True
+        return raw
