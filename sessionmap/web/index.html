@@ -187,7 +187,7 @@
         <button class="icon" id="artCopyCommand" data-i="copy" title="Sao chép lệnh" aria-label="Sao chép lệnh"></button>
       </div>
       <div id="artCopyState" role="status"></div>
-      <small>Dùng <code>--setup</code> để cài cả bộ đọc tệp. Sau khi cài, mở lại các CLI và xác nhận dự án cùng MCP nếu được hỏi. Trên Windows, bấm <b>Thiết lập OTP</b> trên dashboard hoặc chạy riêng <code>--setup-otp</code>. Mã QR chỉ hiện trong cửa sổ Windows.</small>
+      <small>Dùng <code>--setup</code> để cài cả bộ đọc tệp. Sau khi cài, mở lại các CLI và xác nhận dự án cùng MCP nếu được hỏi. Trên Ubuntu hoặc Windows, bấm <b>Thiết lập OTP</b> trên dashboard hoặc chạy <code>--setup-otp</code> tại thư mục dự án.</small>
     </div>
   </dialog>
   <dialog id="artifactLibrary" aria-labelledby="artTitle">
@@ -314,11 +314,16 @@
       </div>
       <div class="chatFoot chatWidth">
         <button id="jumpChat" class="icon" title="Tin nhắn mới nhất" aria-label="Tin nhắn mới nhất" data-i="down" hidden></button>
-        <div id="chatHint" hidden><span role="status" id="chatWarning"></span><button id="reloadChat">Tải lại</button></div>
-        <div id="chatQueue" hidden></div>
-        <div id="chatUnlock" hidden>
-          <span data-i="clock"></span><span id="unlockRemaining" role="status"></span>
-          <button type="button" id="revokeUnlock" title="Yêu cầu OTP mới cho các lượt sau trên trình duyệt này">Khóa ngay</button>
+        <div id="chatExtras">
+          <div id="chatHint" hidden>
+            <div role="status"><span id="chatWarning"></span><small id="chatRestored" hidden>Đã khôi phục bản nháp. Chưa gửi lại.</small></div>
+            <button id="reloadChat">Tải lại</button>
+          </div>
+          <div id="chatQueue" hidden></div>
+          <div id="chatUnlock" hidden>
+            <span data-i="clock"></span><span id="unlockRemaining" role="status"></span>
+            <button type="button" id="revokeUnlock" title="Yêu cầu OTP mới cho các lượt sau trên trình duyệt này">Khóa ngay</button>
+          </div>
         </div>
         <div id="chatRequest" hidden></div>
         <div id="filePicker" hidden>

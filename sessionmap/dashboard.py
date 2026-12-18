@@ -12,6 +12,7 @@ from importlib.resources import files
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
+from .index import UUID
 from .metrics import periods
 from .store import Store
 
@@ -56,10 +57,18 @@ def _browser_fields(value, *, reject=False):
 
 def _unlock_context(request, headers, origin):
     action, options = request.get("action"), request.get("options")
+    if action == "unlockFull":
+        hours, uid, otp = request.get("unlockHours"), request.get("id"), request.get("otp")
+        if (set(request) != {"action", "provider", "id", "otp", "unlockHours"}
+                or request["provider"] not in ("codex", "claude")
+                or uid is not None and (not isinstance(uid, str) or not re.fullmatch(UUID, uid))
+                or type(hours) is not int or hours not in (0, 4, 6, 8)
+                or not isinstance(otp, str) or not re.fullmatch("[0-9]{6}", otp)):
+            raise ValueError("Invalid unlock request")
     timed = (action == "send" and isinstance(options, dict) and options.get("permission") == "full"
              and ("unlockHours" in request or "useUnlock" in request))
     folder = action in ("document", "folderStatus", "unlockFolder", "lockFolder")
-    if not folder and not timed and action not in ("otpStatus", "revokeUnlock"):
+    if not folder and not timed and action not in ("otpStatus", "revokeUnlock", "unlockFull"):
         return
     # Only use identity already verified by authorized(). Loopback ignores forwarding headers.
     request["_unlockOrigin"] = origin
@@ -83,11 +92,17 @@ def _unlock_header(request, result):
     else:
         token = result.get("_unlockFolderCookie" if folder else "_unlockCookie")
         hours, otp = request.get("unlockHours"), request.get("otp")
-        issued = (action == "unlockFolder" and bool(result.get("folder")) and request.get("folder") == result["folder"]
-                  if folder else action == "send" and isinstance(result.get("job"), dict))
+        once = action == "unlockFull" and hours == 0
+        if action == "unlockFull":
+            issued = "job" not in result and result.get("unlockOnce") is once
+        elif folder:
+            issued = action == "unlockFolder" and bool(result.get("folder")) and request.get("folder") == result["folder"]
+        else:
+            issued = action == "send" and isinstance(result.get("job"), dict)
         if (not issued
                 or not isinstance(otp, str) or not re.fullmatch("[0-9]{6}", otp) or request.get("useUnlock")
-                or type(hours) is not int or hours not in (4, 6, 8) or not 0 < seconds <= hours * 3600
+                or type(hours) is not int or (not once and hours not in (4, 6, 8))
+                or not 0 < seconds <= (300 if once else hours * 3600)
                 or not isinstance(token, str) or not _UNLOCK_TOKEN.fullmatch(token)):
             return None
     name = _FOLDER_NAME if folder else _UNLOCK_NAME
@@ -168,7 +183,17 @@ class Handler(BaseHTTPRequestHandler):
                 _unlock_context(request, self.headers, origin)
                 result = dispatch(request)
             cookie = _unlock_header(request, result)
-            result = _browser_fields(result)
+            if request.get("action") == "unlockFull":
+                # Never report success to the UI unless a verified cookie accompanies it.
+                if cookie:
+                    result = {"unlockSeconds": result["unlockSeconds"], "unlockOnce": result["unlockOnce"]}
+                else:
+                    error = result.get("error") if isinstance(result, dict) else None
+                    if not isinstance(error, str) or not error or request["otp"] in error or _UNLOCK_TOKEN.search(error):
+                        error = "Không xác nhận được quyền truy cập. Hãy kiểm tra lại trạng thái OTP."
+                    result = {"error": error}
+            else:
+                result = _browser_fields(result)
         except (ValueError, RecursionError, TypeError):
             return self.reply(400, {})
         except OSError:

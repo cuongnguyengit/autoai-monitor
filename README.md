@@ -4,23 +4,35 @@ Xem **token, thời gian xử lý và đường gọi giữa Codex với Claude 
 
 ## Cài Chat, bộ đọc tệp và Open Artifacts
 
-Trong thư mục dự án tin cậy, dùng Python 3.11+ có pip, Node.js 22.18+ có npm và npx, Git và CLI đã đăng nhập. Nếu đang chạy v1.1.0, hãy dừng Monitor rồi chạy lệnh sau tại thư mục gốc.
+Trong thư mục dự án tin cậy, dùng Python 3.11+ có pip, Node.js 22.18+ có npm và npx, Git và CLI đã đăng nhập. Nếu đang chạy bản cũ, hãy dừng Monitor rồi chạy lệnh sau tại thư mục gốc.
 
 ```sh
-npx -y github:cuongnguyengit/autoai-monitor#v1.2.0 --setup --chat
+npx -y github:cuongnguyengit/autoai-monitor#v1.3.0 --setup --chat
 ```
 
 Các lần sau chỉ cần `--chat`. Dùng `--setup-artifacts --chat` nếu đã cài bộ đọc. Với bản apt hoặc Python, thay phần trước các tùy chọn bằng `autoai-monitor` hoặc `python tools/autoai-monitor.pyz`. Trên Linux, chạy lệnh thiết lập bằng tài khoản thường.
 
-### OTP trên Windows
+### OTP trên Ubuntu và Windows
 
-Khi bật Chat, bấm **Thiết lập OTP** bên cạnh **Phiên mới** hoặc nút **OTP** trên thanh Chat. Chọn **Mở cửa sổ thiết lập** rồi **Tạo mã QR**. Dùng ứng dụng xác thực quét mã và nhập 6 chữ số trong cửa sổ đó. Có thể mở trình thiết lập riêng ngay cả khi chưa có phiên.
+Dừng Monitor cũ, mở terminal tại thư mục gốc của dự án rồi chạy bằng **cùng tài khoản** dùng cho Chat. Với npx, dùng lệnh sau.
 
-```powershell
-npx -y github:cuongnguyengit/autoai-monitor#v1.2.0 --setup-otp
+```sh
+npx -y github:cuongnguyengit/autoai-monitor#v1.3.0 --setup-otp --chat
 ```
 
-Cần Python Windows có Tcl/Tk. Mỗi dự án có khóa riêng, được bảo vệ bằng tài khoản Windows hiện tại. Mã QR chỉ hiện trong cửa sổ Windows trên máy nguồn. Lệnh cài đặt không tự tạo khóa OTP. Nếu đã cài cho dự án này, trình thiết lập giữ nguyên khóa cũ. Sau khi xác nhận, đợi mã mới rồi chọn **Toàn quyền** nếu cần. Linux và macOS không hỗ trợ OTP hoặc Toàn quyền trong bản này.
+Trên Ubuntu Desktop, nếu muốn dùng cửa sổ QR, cài `sudo apt install python3-tk`. Nếu dùng gói apt của Monitor, có thể cập nhật và thiết lập như sau.
+
+```sh
+curl -fL https://github.com/cuongnguyengit/autoai-monitor/releases/download/v1.3.0/autoai-monitor.deb -o /tmp/autoai-monitor.deb
+sudo apt install /tmp/autoai-monitor.deb python3-tk
+autoai-monitor --setup-otp --chat
+```
+
+- **Có giao diện đồ họa** · Bấm **Tạo mã QR** trong cửa sổ trên máy nguồn. Khi Chat đang chạy, bạn cũng có thể bấm **Thiết lập OTP** cạnh **Phiên mới** hoặc **OTP** trên thanh Chat, rồi chọn **Mở cửa sổ thiết lập**. Windows cần Python có Tcl/Tk.
+- **Linux không có màn hình hoặc thiếu Tk** · Chạy lệnh có `--setup-otp` trong terminal riêng, tối thiểu 50 cột × 24 dòng. QR hiện trực tiếp tại đó. Tránh chia sẻ, ghi hình hoặc ghi log terminal vì mã chứa khóa bí mật. Trình thiết lập từ chối chuyển hướng đầu vào hoặc đầu ra.
+- **Xác nhận** · Dùng ứng dụng xác thực quét QR và nhập 6 số vào cửa sổ hoặc terminal vừa mở. Đợi mã kế tiếp rồi chọn **Toàn quyền** trong Chat. Chọn **Một lượt** (dùng trong 5 phút), **4 giờ**, **6 giờ** hoặc **8 giờ** rồi nhập mã mới. Thời hạn tính từ lúc xác thực. Thao tác này chưa gửi tin nhắn. Bấm **Khóa ngay** để kết thúc sớm.
+
+Mỗi dự án có khóa riêng. Trình thiết lập giữ nguyên khóa đã có. QR được tạo ngoại tuyến trên máy nguồn và không truyền qua trình duyệt. Windows dùng DPAPI. Linux lưu khóa trong cơ sở dữ liệu quyền `0600` bên dưới `${XDG_STATE_HOME:-~/.local/state}/autoai-monitor/otp/` (thư mục `0700`). Khóa trên Linux không được mã hóa riêng. Tiến trình cùng tài khoản hoặc root có thể đọc khóa. Không chạy Monitor bằng sudo. macOS chưa hỗ trợ OTP.
 
 ### Open Artifacts cho Codex và Claude Code
 
@@ -35,7 +47,7 @@ Cần Python Windows có Tcl/Tk. Mỗi dự án có khóa riêng, được bảo
 Mở terminal tại thư mục project rồi chạy một lệnh.
 
 ```sh
-npx -y github:cuongnguyengit/autoai-monitor#v1.2.0
+npx -y github:cuongnguyengit/autoai-monitor#v1.3.0
 ```
 
 Cần Node.js 18+ có npx, Git và Python 3.11+. Lệnh tải Monitor từ GitHub rồi mở trình duyệt. Giữ terminal mở và nhấn `Ctrl+C` để dừng. Chế độ dashboard này không tạo tệp cấu hình trong dự án.
@@ -43,7 +55,7 @@ Cần Node.js 18+ có npx, Git và Python 3.11+. Lệnh tải Monitor từ GitHu
 Để dùng **Chat và gửi ảnh, PDF, Word, Excel**, cài và đăng nhập Codex CLI hoặc Claude Code trên máy đó. Từ thư mục dự án tin cậy, chạy lệnh này thay cho lệnh trên.
 
 ```sh
-npx -y github:cuongnguyengit/autoai-monitor#v1.2.0 --chat --setup-uploads
+npx -y github:cuongnguyengit/autoai-monitor#v1.3.0 --chat --setup-uploads
 ```
 
 Lần đầu, `--setup-uploads` dùng pip tải các bộ đọc tệp vào `~/.autoai-monitor/readers/`. Không cài thư viện vào project hay Python hệ thống. Lần sau có thể bỏ `--setup-uploads`. Nếu có nhiều Python, đặt biến môi trường `AUTOAI_MONITOR_PYTHON` thành đường dẫn tuyệt đối đến trình thông dịch bạn muốn dùng.
@@ -104,7 +116,7 @@ Nếu dự án đã có tệp cũ `AutoAI-Monitor.cmd`, Windows có thể ưu ti
 | `--root DIR` | Chọn thư mục project thay cho thư mục hiện tại. |
 | `--chat` | Bật Chat cho một dự án. Mặc định tắt. |
 | `--setup` | Cài bộ đọc tệp và Open Artifacts cho cả hai CLI. Thêm `--chat` để mở Monitor sau khi cài. |
-| `--setup-otp` | Mở trình thiết lập OTP của dự án trên Windows. |
+| `--setup-otp` | Thiết lập OTP của dự án trên Windows hoặc Linux. |
 | `--setup-artifacts` | Cài Open Artifacts, skill và MCP cho dự án hiện tại. |
 | `--setup-uploads` | Cài bộ đọc tài liệu và ảnh cho Python đang dùng. Nếu chạy riêng, lệnh cài xong sẽ thoát. |
 | `--claude-terminal` | Chỉ khi dùng CC Auto trên Windows, kết hợp với `--chat`. |
@@ -126,7 +138,7 @@ Dashboard hiển thị tiêu đề, ID, tên công cụ và số liệu. Tên t�
 ## Chat và quyền truy cập
 
 - Chỉ bật Chat trên máy riêng cho dự án tin cậy. Trình duyệt được đọc hội thoại, mở tệp và yêu cầu chạy CLI khi Chat bật. Mỗi lượt gửi dùng hạn mức của tài khoản CLI và có thể được lưu trong lịch sử. Đợi lượt chạy trong terminal hoặc IDE kết thúc trước khi tiếp tục phiên từ Monitor.
-- Mặc định **Chỉ đọc**. Chọn model, mức suy luận và quyền theo khả năng của CLI. Kiểm tra kỹ yêu cầu duyệt. **Toàn quyền** cần OTP thiết lập trực tiếp trên Windows và có thể cho Agent chạy lệnh ngoài dự án. Chỉ bật khi hiểu rõ tác động.
+- Mặc định **Chỉ đọc**. Chọn model, mức suy luận và quyền theo khả năng của CLI. Kiểm tra kỹ yêu cầu duyệt. **Toàn quyền** cần OTP thiết lập trực tiếp trên máy Windows hoặc Linux và có thể cho Agent chạy lệnh ngoài dự án. Chỉ bật khi hiểu rõ tác động.
 - Bấm **+** để chọn tệp, kéo thả hoặc dán ảnh. Gõ `@` để chọn mã nguồn trong dự án. Mỗi tin nhận tối đa 8 tệp từ thiết bị, 25 MiB mỗi tệp và 40 MiB tổng cộng. Tệp tải tạm vào RAM khi chọn. Agent nhận nội dung khi gửi. Bỏ tệp, gửi thành công hoặc để tệp chờ không hoạt động 2 giờ sẽ giải phóng bản tạm.
 - Ảnh và HEIC được chuyển thành ảnh tối đa 2048 px mỗi chiều. PDF lấy chữ tối đa 100 trang đầu và gửi tối đa 4 trang quét dạng ảnh. Word, Excel, PowerPoint dùng văn bản và giá trị đã lưu. ZIP chỉ đọc tối đa 64 tệp văn bản và mã nguồn phù hợp. Giới hạn văn bản trích xuất là 64 KiB mỗi tệp và 160 KiB mỗi tin. Kiểm tra dữ liệu riêng tư trước khi gửi.
 - Các bộ đọc đã kiểm thử trên Windows x64 và Ubuntu 24.04 x64. Nếu pip không tìm được bản phù hợp cho nền tảng của bạn, vẫn có thể dùng dashboard, Chat văn bản và tệp mã nguồn mà không có `--setup-uploads`.

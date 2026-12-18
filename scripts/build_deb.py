@@ -84,6 +84,7 @@ Version: {match[1]}
 Architecture: all
 Maintainer: AutoAI Monitor <45245565+cuongnguyengit@users.noreply.github.com>
 Depends: python3 (>= 3.11)
+Recommends: python3-tk
 Suggests: python3-pip, nodejs, npm
 Installed-Size: {installed_size}
 Homepage: https://github.com/cuongnguyengit/autoai-monitor

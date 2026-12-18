@@ -191,7 +191,11 @@
       const error=manager.add(s.uploads,files);
       note(error?"Một số tệp chưa được thêm. "+error:"");
       render(s);paint(s);
-      if(s.uploads.length>count)tray.children[count]?.scrollIntoView({block:"nearest",inline:"nearest"});
+      if(s.uploads.length>count){
+        const chip=tray.children[count];
+        if(chip&&tray.scrollWidth>tray.clientWidth)
+          tray.scrollLeft+=chip.getBoundingClientRect().left-tray.getBoundingClientRect().left;
+      }
       if(matchMedia("(pointer:fine)").matches)box.focus({preventScroll:true});
     }
     function open(){
@@ -202,6 +206,7 @@
       picker.style.setProperty("--up-x",Math.round(anchor.left)+"px");
       picker.style.setProperty("--up-y",Math.round(window.innerHeight-anchor.top+6)+"px");
       trigger.setAttribute("aria-expanded","true");
+      if(matchMedia("(pointer:coarse)").matches)trigger.focus({preventScroll:true});
       picker.showModal();
     }
     for(const sheet of [picker,preview]){

@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 from . import chat_events, artifact_setup
 from . import chat_uploads
-from .full_access import FolderWindows, OtpError, OtpGate, UnlockWindows
+from .full_access import FolderWindows, OtpError, OtpGate, UnlockWindows, otp_supported
 
 from .conversation import history, _display
 from .index import UUID
@@ -65,7 +65,7 @@ class Chat:
         if store.include_all:
             raise ValueError("Chỉ bật chat trong một project.")
         self.store, self.runner = store, runner
-        self.gate = gate if gate is not None else (OtpGate(store.root) if os.name == "nt" and runner is _run else None)
+        self.gate = gate if gate is not None else (OtpGate(store.root) if otp_supported() and runner is _run else None)
         self.unlocks = UnlockWindows(store.root)
         self.folders = FolderWindows(store.root)
         self.programs = executables(account_launcher)
@@ -218,6 +218,26 @@ class Chat:
         return next((j for j in self.jobs.values()
                      if uid and j["session"] == uid and not j["finished"]), None)
 
+    def _unlock_full(self, req):
+        fields = {"action", "provider", "id", "otp", "unlockHours", "_unlockOrigin", "_unlockCookie"}
+        if set(req) - fields or "id" not in req:
+            raise ChatError("Yêu cầu mở quyền toàn phần không hợp lệ.")
+        provider, uid = req.get("provider"), req["id"]
+        if provider not in ("codex", "claude") or not self.programs.get(provider):
+            raise ChatError("CLI chưa sẵn sàng trên máy nguồn.")
+        if uid is None:
+            cwd = self.store.root.resolve()
+        else:
+            actual, _, cwd, _, reason = self._source(_id(uid), sending=True, strict_cwd=True)
+            if actual != provider:
+                raise ChatError("Phiên không thuộc Agent đã chọn.")
+            if reason:
+                raise ChatError(reason)
+        with self.lock:
+            if self._active(uid):
+                raise ChatError("Phiên đang trả lời. Hãy đợi hoặc dừng lượt đang chạy.")
+            return self.unlocks.issue(self.gate, req, cwd)
+
     def _previous_send(self, rid, req):
         previous = self.jobs.get(rid)
         if not previous and rid not in self.seen:
@@ -250,6 +270,8 @@ class Chat:
             return self.uploads.dispatch(req)
         if action == "projects":
             return self.store.edit_projects(req)
+        if action == "unlockFull":
+            return self._unlock_full(req)
         now = time.monotonic()
         with self.lock:
             self.jobs = {k: j for k, j in self.jobs.items() if not j["finished"] or now-j["finished"] < 900}
@@ -258,8 +280,7 @@ class Chat:
                 configured = bool(self.gate and self.gate.configured())
                 status = {"available": self.gate is not None, "configured": configured}
                 if "_unlockOrigin" in req:
-                    status["unlockSeconds"] = self.unlocks.remaining(
-                        req["_unlockOrigin"], req.get("_unlockCookie")) if configured else 0
+                    status.update(self.unlocks.status(req) if configured else {"unlockSeconds": 0})
                 return status
             if action == "revokeUnlock":
                 self.unlocks.revoke(req.get("_unlockOrigin"), req.get("_unlockCookie"))

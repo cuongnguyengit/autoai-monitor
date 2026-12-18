@@ -2,30 +2,133 @@
 from __future__ import annotations
 
 import base64
+import hashlib
+import os
 import secrets
+import select
+import sys
 import time
 from pathlib import Path
 from urllib.parse import quote, urlencode
 
 from ._qrcodegen import QrCode
-from .full_access import OtpGate, OtpError
+from .full_access import OtpGate, OtpError, _match
 
 
 _ISSUER = "AutoAI Monitor"
 _ACCENT, _INK, _MUTED = "#5145cf", "#1b2036", "#525b75"
 _ERROR = "Không thể thiết lập OTP. Hãy đóng cửa sổ rồi thử lại trên máy nguồn."
-NO_TK = ("Python trên máy này thiếu Tkinter. Mở trình cài Python cho Windows, "
-         "chọn Modify và bật Tcl/Tk and IDLE, rồi mở lại Monitor.")
-NO_DISPLAY = ("Không mở được giao diện Tk. Hãy chạy Monitor trong phiên đăng nhập Windows "
-              "có màn hình và kiểm tra thành phần Tcl/Tk của Python.")
+if sys.platform == "linux":
+    NO_TK = "Python thiếu Tkinter. Trên Ubuntu, có thể cài python3-tk để dùng cửa sổ QR."
+    NO_DISPLAY = "Không mở được giao diện Tk trên máy nguồn."
+else:
+    NO_TK = ("Python trên máy này thiếu Tkinter. Mở trình cài Python cho Windows, "
+             "chọn Modify và bật Tcl/Tk and IDLE, rồi mở lại Monitor.")
+    NO_DISPLAY = ("Không mở được giao diện Tk. Hãy chạy Monitor trong phiên đăng nhập Windows "
+                  "có màn hình và kiểm tra thành phần Tcl/Tk của Python.")
+NO_TTY = "Hãy chạy --setup-otp trong terminal tương tác riêng, không chuyển hướng đầu vào hoặc đầu ra."
+TOO_SMALL = "Hãy mở rộng terminal lên ít nhất 50 cột và 24 dòng rồi chạy lại --setup-otp."
+EXPIRED = "Đã hết 5 phút. Hãy chạy lại --setup-otp để tạo mã QR mới."
+CANCELLED = "Đã hủy thiết lập OTP."
+SAVE_FAILED = ("Không lưu được OTP. Kiểm tra quyền của XDG_STATE_HOME (mặc định ~/.local/state) "
+               "và các thư mục cha. Không dùng thư mục cho phép người khác ghi.")
+TERMINAL_ERRORS = (NO_TTY, TOO_SMALL, EXPIRED, CANCELLED, SAVE_FAILED)
+
+
+def _symbol(name, secret, *, compact=False):
+    name = name.replace(":", " ")
+    params = {"secret": base64.b32encode(secret).decode("ascii").rstrip("="), "issuer": _ISSUER}
+    if compact:
+        # TOTP defaults are SHA1, 6 digits, 30 s. A 106-byte URI fits a
+        # version-5 QR with quiet zone and prompt even on an 80 x 24 TTY.
+        label = quote(name, safe="")
+        if len(label) > 27:
+            suffix = "-" + hashlib.sha256(name.encode()).hexdigest()[:6]
+            while len(quote(name, safe="")) > 20:
+                name = name[:-1]
+            label = quote(name, safe="") + suffix
+    else:
+        label = quote(_ISSUER, safe="") + ":" + quote(name, safe="")
+        params.update(algorithm="SHA1", digits=6, period=30)
+    uri = f"otpauth://totp/{label}?{urlencode(params, quote_via=quote)}"
+    return QrCode.encode_text(uri, QrCode.Ecc.LOW if compact else QrCode.Ecc.MEDIUM)
+
+
+def _terminal_qr(qr):
+    # Two square modules per character, black on white regardless of theme.
+    # Out-of-bounds modules form a four-module white quiet zone on every edge.
+    end = qr.get_size() + 4
+    return "".join("\033[30;107m" + "".join(
+        " ▀▄█"[qr.get_module(x, y) + 2 * qr.get_module(x, y + 1)]
+        for x in range(-4, end)) + "\033[0m\r\n" for y in range(-4, end, 2))
+
+
+def enroll_terminal(root: Path) -> None:
+    """Linux CLI only. Never let a pipe, log file or echoing reader see the QR or code."""
+    streams = (sys.stdin, sys.stdout, sys.stderr)
+    if not all(s and s.isatty() for s in streams) or len({os.ttyname(s.fileno()) for s in streams}) != 1:
+        raise OtpError(NO_TTY)
+    import termios
+
+    fd = sys.stdin.fileno()
+    gate = OtpGate(root)
+    message = "Dự án đã có OTP. Giữ nguyên khóa hiện tại."
+    if gate.configured():
+        print(message)
+        return
+    width, height = os.get_terminal_size(sys.stdout.fileno())
+    if (width and width < 50) or (height and height < 24):
+        raise OtpError(TOO_SMALL)
+    previous = termios.tcgetattr(fd)
+    hidden = previous.copy()
+    hidden[3] = (hidden[3] | termios.ICANON) & ~(termios.ECHO | termios.ECHONL)
+    deadline = time.monotonic() + 300
+    try:
+        termios.tcsetattr(fd, termios.TCSAFLUSH, hidden)
+        secret = secrets.token_bytes(20)
+        qr = _symbol(root.name or "Workspace", secret, compact=True)
+        # The alternate screen is erased on success, cancel, timeout or failure.
+        print("\033[?1049h\033[2J\033[H" + _terminal_qr(qr), end="")
+        prompt = "Quét QR trong 5 phút."
+        while True:
+            print(f"\r\033[K{prompt} OTP (6 số): ", end="", flush=True)
+            left = deadline - time.monotonic()
+            if left <= 0 or not select.select([fd], [], [], left)[0]:
+                raise OtpError(EXPIRED)
+            code = os.read(fd, 4096)
+            if time.monotonic() >= deadline:
+                raise OtpError(EXPIRED)
+            if not code or not code.endswith(b"\n"):
+                raise OtpError(CANCELLED)
+            if len(code) != 7 or not code[:-1].isdigit():
+                prompt = "Cần đúng 6 chữ số."
+                continue
+            if gate.configured():
+                break
+            text = code[:-1].decode("ascii")
+            if _match(secret, text, time.time()) < 0:
+                prompt = "Mã chưa đúng. Thử lại."
+                continue
+            try:
+                gate.enroll(secret, text)
+            except OtpError:
+                if gate.configured():
+                    break
+                raise OtpError(SAVE_FAILED) from None
+            message = "Đã thiết lập OTP. Hãy đợi mã mới trước khi chọn Toàn quyền."
+            break
+    except KeyboardInterrupt:
+        raise OtpError(CANCELLED) from None
+    finally:
+        try:
+            print("\033[0m\033[2J\033[H\033[?1049l", end="", flush=True)
+        finally:
+            termios.tcsetattr(fd, termios.TCSAFLUSH, previous)
+    print(message)
 
 
 def _draw(canvas, name, secret, width):
-    # Authenticator labels separate issuer and account with one literal colon.
-    label = quote(_ISSUER, safe="") + ":" + quote(name.replace(":", " "), safe="")
-    query = urlencode({"secret": base64.b32encode(secret).decode("ascii").rstrip("="),
-                       "issuer": _ISSUER, "algorithm": "SHA1", "digits": 6, "period": 30}, quote_via=quote)
-    qr = QrCode.encode_text(f"otpauth://totp/{label}?{query}", QrCode.Ecc.MEDIUM)
+    qr = _symbol(name, secret)
     size = qr.get_size()
     # Integer pixel modules and a four-module quiet zone keep the symbol sharp
     # on fractional Windows display scales. Only geometry reaches Tk.
@@ -121,10 +224,17 @@ def enroll(root: Path, *, ready=None) -> None:
             feedback.configure(text="Hãy nhập đủ 6 chữ số.")
             entry.focus_set()
             return
+        if _match(secret, code, time.time()) < 0:
+            feedback.configure(text="Mã chưa đúng. Kiểm tra đồng hồ và nhập mã mới.")
+            entry.focus_set()
+            return
         try:
             gate.enroll(secret, code)
         except OtpError as error:
-            feedback.configure(text=str(error))
+            if gate.configured():
+                configured()
+                return
+            feedback.configure(text=SAVE_FAILED if sys.platform == "linux" else str(error))
             entry.focus_set()
             return
         message("Đã bật xác thực OTP", "Mã vừa nhập đã được dùng để xác nhận. Hãy đợi mã 6 số tiếp theo "

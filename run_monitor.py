@@ -35,7 +35,7 @@ def main():
     parser.add_argument("--setup-artifacts", action="store_true",
                         help="Cài Open Artifacts và tích hợp cả hai CLI cho dự án hiện tại.")
     parser.add_argument("--setup-otp", action="store_true",
-                        help="Thiết lập OTP cho dự án trong cửa sổ riêng trên Windows.")
+                        help="Thiết lập OTP trên Windows hoặc Linux. Linux không có giao diện dùng terminal riêng.")
     parser.add_argument("--setup-uploads", action="store_true",
                         help="Cài bộ đọc ảnh, PDF và Office riêng cho người dùng hiện tại.")
     parser.add_argument("--claude-terminal", action="store_true", help="Dùng CC Auto cho Claude trên Windows.")
@@ -66,8 +66,10 @@ def main():
         if args.setup or args.setup_uploads:
             from sessionmap.readers import setup
             setup()
-        if args.setup and os.name == "nt" and not args.setup_otp:
-            print("OTP · Bấm Thiết lập OTP trong Monitor khi bật Chat, hoặc chạy --setup-otp.")
+        if args.setup and not args.setup_otp:
+            from sessionmap.full_access import otp_supported
+            if otp_supported():
+                print("OTP · Bấm Thiết lập OTP trong Monitor khi bật Chat, hoặc chạy --setup-otp.")
         if (args.setup or args.setup_otp or args.setup_uploads or args.setup_artifacts) and not args.chat and not args.check:
             return
         if args.chat:

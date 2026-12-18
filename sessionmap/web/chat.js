@@ -537,13 +537,17 @@
     }finally{clearTimeout(timeout)}
   }
   function warn(text,retry=true){
+    const restored=!!text&&current?.restoredError===text;
     $("chatWarning").textContent=text||"";
     $("chatHint").hidden=!text;
+    $("chatRestored").hidden=!restored;
+    $("reloadChat").textContent=restored?"Đóng":"Tải lại";
     $("reloadChat").hidden=!retry;
   }
-  const mobile=matchMedia("(max-width:820px)"), fine=matchMedia("(pointer:fine)");
+  const mobile=matchMedia("(max-width:820px), (pointer:coarse) and (max-width:1024px) and (max-height:530px)");
+  const fine=matchMedia("(pointer:fine)");
   const controls=window.chatControls, outputs=window.chatOutputs;
-  controls.init({api,warn});
+  controls.init({api,warn,schedule});
   outputs.init({api,warn,open,session:()=>current});
   function decision(s,req){
     s.request=req;
@@ -589,13 +593,38 @@
     attachments.release(draft?.queued?.uploads);
   }
   const atBottom=()=>log.scrollHeight-log.scrollTop-log.clientHeight<95;
-  function jump(){log.scrollTop=log.scrollHeight;$("jumpChat").hidden=true}
-  log.onscroll=()=>{$("jumpChat").hidden=atBottom()};
+  let followEnd=true,logHeight=0;
+  function jump(){followEnd=true;log.scrollTop=log.scrollHeight;$("jumpChat").hidden=true}
+  log.onscroll=()=>{
+    // WebKit can clamp scrollTop during textarea measurement and deliver
+    // that scroll before the observer sees the new height.
+    if(log.clientHeight!==logHeight)return;
+    followEnd=log.scrollHeight-log.scrollTop-log.clientHeight<8;
+    $("jumpChat").hidden=atBottom();
+  };
+  // The keyboard, growing draft and attachment tray all resize the same log.
+  // Follow the last line only if the reader had not scrolled away from it.
+  new ResizeObserver(()=>{
+    if(!dialog.open||!log.clientHeight)return;
+    logHeight=log.clientHeight;
+    picker.style.setProperty("--picker-room",logHeight+"px");
+    if(followEnd)jump();
+    else $("jumpChat").hidden=atBottom();
+  }).observe(log);
   $("jumpChat").onclick=jump;
   function focusInput(){if(!box.disabled)box.focus({preventScroll:true})}
   function resize(){
+    const scroll=box.scrollTop;
+    const caretAtEnd=document.activeElement===box&&box.selectionStart===box.value.length&&
+      box.scrollHeight-box.clientHeight-scroll<4;
     box.style.height="auto";
-    box.style.height=Math.min(box.scrollHeight+1,Math.max(68,dialog.clientHeight*.23),195)+"px";
+    const limit=dialog.classList.contains("keyboard-open")?
+      Math.max(36,(dialog.clientHeight-parseFloat(getComputedStyle(dialog).paddingTop))*.22):
+      Math.max(68,dialog.clientHeight*.23);
+    box.style.height=Math.min(box.scrollHeight+1,limit,195)+"px";
+    if(caretAtEnd)box.scrollTop=box.scrollHeight;
+    else if(scroll)box.scrollTop=scroll;
+    if(followEnd&&log.clientHeight)jump();
   }
   function message(s,m){
     const mine=m.role==="user",row=make("article",mine?"chatMsg mine":"chatMsg");
@@ -903,6 +932,7 @@
         attachments.returned(s.sent?.uploads);
         if(!box.value&&!s.files.length&&!s.uploads.length){
           restore(s,s.sent||{text:job.prompt});
+          s.restoredError=s.warning;
         }else if(s.sent?.uploads?.length&&!s.queued){
           s.queued=s.sent;pauseQueue(s);
         }else discard(s.sent);
@@ -951,9 +981,7 @@
     if(!input.text||input.text.length>12000){warn("Tin nhắn tối đa 12.000 ký tự.",false);return}
     let authorization;
     if(input.options.permission==="full"){
-      clearTimeout(timer);s.confirming=true;
-      try{authorization=await controls.confirmTurn(s,input)}finally{s.confirming=false}
-      if(s!==current)return;
+      authorization=controls.authorization(s);
       if(!authorization||s.rid||s.reason||!s.ready){paint(s);schedule(s);return}
       s.runningOptions=input.options;
     }
@@ -964,16 +992,16 @@
     }
     s.updates=undefined;
     outputs.render(null);
-    s.pending=true;s.warning="";s.end="";s.startedNew=!s.id;s.sent=input;s.sentQueued=!!queued;
+    s.pending=true;s.warning="";s.restoredError="";s.end="";s.startedNew=!s.id;s.sent=input;s.sentQueued=!!queued;
     clearTimeout(timer);closePicker();warn("");paint(s);
     $("chatState").textContent="Đang gửi…";
     try{
-      const {job,unlockSeconds}=await api({action:"send",id:s.id,provider:s.engine,requestId:rid,
+      const {job}=await api({action:"send",id:s.id,provider:s.engine,requestId:rid,
         text:input.text,revision:s.rev,files:input.files,options:input.options,
         ...(input.uploads.length?{uploads:input.uploads.map(item=>item.id)}:{}),...authorization});
       for(const item of input.uploads)item.submitted=true;
       if(s!==current){finishAssignment(rid);return}
-      if(authorization?.unlockHours)controls.fullResult(s,unlockSeconds);
+      if(authorization)controls.fullResult();
       if(!queued)clearDraft(s);
       s.pending=false;
       jump();show(s,job);
@@ -1042,7 +1070,10 @@
     for(const [i,row] of Array.from(rows).entries())row.setAttribute("aria-selected",String(i===menu.index));
     const active=rows[menu.index];
     if(active){
-      active.scrollIntoView({block:"nearest"});
+      // Scrolling the whole page here makes Safari pan the focused input.
+      const list=$("fileItems"),area=list.getBoundingClientRect(),row=active.getBoundingClientRect();
+      if(row.top<area.top)list.scrollTop+=row.top-area.top;
+      else if(row.bottom>area.bottom)list.scrollTop+=row.bottom-area.bottom;
       (menu.mode==="files"?$("fileQuery"):box).setAttribute("aria-activedescendant",active.id);
     }
   }
@@ -1200,6 +1231,7 @@
     $("chatState").textContent="Đang kết nối với máy nguồn…";$("jumpChat").hidden=true;
     if(!dialog.open){dialog.showModal();rail(!mobile.matches)}
     else if(mobile.matches)rail(false);
+    followEnd=true;
     threads();viewport();resize();load(s);
     $("chatLog").focus({preventScroll:true});
     if(!previous){
@@ -1207,12 +1239,39 @@
       if(running)update();
     }
   }
+  // Safari moves the visual viewport as well as shrinking it. Its resize,
+  // scroll and focus events can arrive in different frames or stop early
+  // when returning from an authenticator app. Leave pinch zoom to the browser.
+  let frame=0,settle=0,restHeight=0,restWidth=0;
   function viewport(){
-    if(!dialog.open||!window.visualViewport)return;
-    const end=atBottom();
-    dialog.style.setProperty("--screen",visualViewport.height+"px");
-    dialog.style.setProperty("--top",visualViewport.offsetTop+"px");
-    if(end)jump();
+    const vv=window.visualViewport;
+    if(!dialog.open||document.hidden||Math.abs((vv?.scale||1)-1)>.02)return;
+    const width=window.innerWidth, height=Math.round(vv?.height??innerHeight);
+    if(!height)return;
+    const layout=Math.max(window.innerHeight,document.documentElement.clientHeight);
+    if(width!==restWidth){restWidth=width;restHeight=layout}
+    const editing=dialog.contains(document.activeElement)&&document.activeElement.matches("input,textarea,[contenteditable=true]");
+    if(!editing&&layout-height<90)restHeight=layout;
+    const keyboard=Math.max(layout,editing?restHeight:0)-height>90;
+    const top=Math.max(0,Math.min(Math.round(vv?.offsetTop||0),Math.max(0,layout-height)));
+    const changed=dialog.style.getPropertyValue("--screen")!==height+"px"||
+      dialog.classList.contains("keyboard-open")!==keyboard;
+    dialog.classList.toggle("keyboard-open",keyboard);
+    dialog.classList.toggle("keyboard-compact",keyboard&&height<=340);
+    dialog.style.setProperty("--screen",height+"px");
+    dialog.style.setProperty("--top",top+"px");
+    if(changed)resize();
+    dialog.dispatchEvent(new Event("chatviewport"));
+  }
+  function queueViewport(){
+    if(!dialog.open||frame)return;
+    frame=requestAnimationFrame(()=>{frame=0;viewport()});
+  }
+  function settleViewport(){
+    if(!dialog.open)return;
+    queueViewport();
+    clearTimeout(settle);
+    settle=setTimeout(queueViewport,420);
   }
   async function goMap(){
     const id=current?.id;
@@ -1223,8 +1282,10 @@
       if(id!==trace.summary.id&&byId(id))window.sessionTree.focus(id);
     }catch{notice("Bản đồ phiên đang chờ đồng bộ. Hãy làm mới sau vài giây.")}
   }
-  window.visualViewport?.addEventListener("resize",viewport);
-  window.visualViewport?.addEventListener("scroll",viewport);
+  window.visualViewport?.addEventListener("resize",queueViewport);
+  window.visualViewport?.addEventListener("scroll",queueViewport);
+  for(const name of ["resize","orientationchange","pageshow"])window.addEventListener(name,settleViewport);
+  for(const name of ["focusin","focusout"])dialog.addEventListener(name,settleViewport);
   mobile.addEventListener("change",()=>{if(dialog.open)rail(!mobile.matches&&$("sourcePreview").hidden)});
   for(const engine of ["codex","claude"]){
     const b=make("button");
@@ -1257,7 +1318,9 @@
   $("agentTasks").onclick=()=>outputs.agents();
   $("olderChat").onclick=()=>load(current,current.before);
   $("reloadChat").onclick=()=>{
-    const s=current;s.warning="";warn("");
+    const s=current,restored=!$("chatRestored").hidden;
+    s.warning="";s.restoredError="";warn("");
+    if(restored)return;
     if(s.rid)poll(s);else load(s);
   };
   $("chatFind").onclick=()=>find($("findBar").hidden);
@@ -1282,6 +1345,11 @@
   };
   dialog.addEventListener("pointerdown",e=>{
     if(menu&&!e.target.closest("#filePicker,#chatText,#attachCode,#chatSlash,#chatAction"))closePicker();
+  });
+  // Keep Safari from moving the tapped control on blur before its click fires.
+  dialog.addEventListener("mousedown",e=>{
+    if(!fine.matches&&document.activeElement===box&&e.target.closest(".composeTools button"))
+      e.preventDefault();
   });
   box.oninput=()=>{resize();paint(current);suggest()};
   box.onclick=()=>{if(menu&&menu.mode!=="files")suggest()};
@@ -1311,6 +1379,8 @@
   };
   dialog.onclose=()=>{
     if(dialog.open)return;
+    cancelAnimationFrame(frame);clearTimeout(settle);frame=restHeight=restWidth=0;
+    dialog.classList.remove("keyboard-open","keyboard-compact");
     finishAssignment(current?.rid);
     if(projectMove)projectMove.hidden=true;
     attachments.dismiss();
@@ -1322,6 +1392,6 @@
     $("chatTemporary").replaceChildren();$("chatTemporary").hidden=true;
     for(const id of ["chatHistory","chatLive","chatTitle","pickedFiles","chatWarning","chatState","activeChats","chatThreads","chatQueue"])$(id).replaceChildren();
   };
-  document.addEventListener("visibilitychange",()=>{if(current)schedule(current)});
+  document.addEventListener("visibilitychange",()=>{if(current){schedule(current);settleViewport()}});
   window.agentUI={open};
 })();

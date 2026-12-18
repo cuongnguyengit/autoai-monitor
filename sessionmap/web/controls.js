@@ -43,10 +43,13 @@
   const engineName = engine => engine === "claude" ? "Claude Code" : "Codex";
   const key = s => s.engine + "/" + (s.id || "draft");
   const defaults = () => ({model: "", effort: "", permission: "read"});
-  let api, warn, host, sheet, modelButton, permissionButton, active, activeKey, menu, serial = 0;
-  let until=0, statusTicket=0, countdown, timedAvailable=false, locking=false;
+  let api, warn, schedule, host, sheet, modelButton, permissionButton, active, activeKey, menu, serial = 0;
+  let until=0, statusTicket=0, countdown, once=false, onceKey=null, configured, locking=false;
   const remaining=()=>Math.max(0,Math.ceil((until-Date.now())/1000));
-  const otpPlatform="OTP cho Toàn quyền hiện chỉ hỗ trợ Windows. Cần Python có Tcl/Tk để mở cửa sổ quét mã.";
+  const usable=s=>!!s&&remaining()>0&&!locking&&(!once||onceKey===key(s));
+  const target=s=>({provider:s.engine,id:s.id||null});
+
+  const otpPlatform="Để cài OTP, hãy chạy Monitor trên Windows hoặc Linux.";
   const otpLocal=()=>["127.0.0.1","localhost"].includes(location.hostname);
 
   function otpEntries() {
@@ -70,7 +73,7 @@
     }
   }
 
-  // The browser gets only status. The QR, secret and first code stay in the Windows wizard.
+  // The browser gets only status. The QR, secret and first code stay in the local wizard.
   function enrollment(onDone) {
     const dialog=el("dialog","otpGuide"),title=el("h2","","Thiết lập OTP");
     title.id="otpGuideTitle";
@@ -99,33 +102,33 @@
     async function update(start) {
       clearTimeout(timer);
       launch.disabled=retry.disabled=true;
-      if(start||!waitingUntil)note.textContent=start?"Đang mở cửa sổ trên Windows…":"Đang kiểm tra OTP…";
+      if(start||!waitingUntil)note.textContent=start?"Đang mở cửa sổ trên máy này…":"Đang kiểm tra OTP…";
       try{
         const result=await api({action:start?"setupOtp":"otpStatus"});
         if(!dialog.open)return;
         if(result.configured){
           confirmed=true;
           title.textContent="Đã thiết lập OTP";
-          note.textContent="Khi cần, chọn Toàn quyền trong thanh soạn tin. Hãy dùng mã mới từ ứng dụng xác thực khi gửi.";
+          note.textContent="Khi cần, chọn Toàn quyền trong thanh soạn tin. Chọn thời hạn và nhập mã mới từ ứng dụng xác thực.";
           launch.hidden=retry.hidden=true;
         }else if(!start&&!result.available){
           note.textContent=otpPlatform;
           launch.hidden=retry.hidden=true;
         }else if(!otpLocal()){
-          note.textContent="Hãy mở Monitor trên máy Windows đang chạy Chat để thiết lập OTP.";
+          note.textContent="Hãy mở Monitor trên máy đang chạy Chat để thiết lập OTP.";
           launch.hidden=true;
           retry.hidden=false;
         }else{
-          if(start&&!result.opened)throw Error("Chưa mở được cửa sổ thiết lập OTP trên Windows.");
+          if(start&&!result.opened)throw Error("Chưa mở được cửa sổ thiết lập OTP.");
           if(start)waitingUntil=Date.now()+300000;
           const waiting=waitingUntil>Date.now();
           launch.hidden=false;
           retry.hidden=!waiting;
           launch.textContent=waiting?"Mở lại cửa sổ":"Mở cửa sổ thiết lập";
           note.textContent=waiting
-            ?"Trong cửa sổ AutoAI Monitor trên Windows, bấm Tạo mã QR. Quét bằng ứng dụng xác thực rồi nhập 6 số trong cửa sổ đó."
+            ?"Trong cửa sổ AutoAI Monitor, bấm Tạo mã QR. Quét bằng ứng dụng xác thực rồi nhập 6 số trong cửa sổ đó."
             :waitingUntil?"Đã hết 5 phút thiết lập. Mở lại cửa sổ để tạo mã mới."
-            :"Chuẩn bị ứng dụng xác thực trên điện thoại. Mã QR chỉ hiển thị trong cửa sổ riêng trên máy Windows này.";
+            :"Chuẩn bị ứng dụng xác thực trên điện thoại. Mã QR chỉ hiển thị trong cửa sổ riêng trên máy này.";
           if(waiting)timer=setTimeout(()=>update(false),2500);
         }
       }catch(error){
@@ -138,42 +141,46 @@
   }
 
   function timeLeft(){
-    const minutes=Math.ceil(remaining()/60),hours=Math.floor(minutes/60);
+    const seconds=remaining(),minutes=Math.ceil(seconds/60),hours=Math.floor(minutes/60);
+    if(once)return Math.floor(seconds/60)+":"+String(seconds%60).padStart(2,"0");
     return hours ? hours+" giờ"+(minutes%60?" "+minutes%60+" phút":"") : minutes+" phút";
   }
   function renderUnlock(){
     clearTimeout(countdown);
     const bar=byId("chatUnlock"),seconds=remaining();
     bar.hidden=!seconds;
-    byId("unlockRemaining").textContent=seconds?"Đã xác thực · còn "+timeLeft():"";
+    const label=once?(usable(active)?"Một lượt":"Một lượt ở phiên khác"):"Đã xác thực";
+    byId("unlockRemaining").textContent=seconds?label+" · còn "+timeLeft():"";
     if(!seconds)return;
     countdown=setTimeout(()=>{
       if(remaining())renderUnlock();
       else setUnlock(0);
-    },Math.min(30000,seconds*1000));
+    },Math.min(once?1000:30000,seconds*1000));
   }
-  function setUnlock(seconds){
+  function setUnlock(seconds,single=false,boundKey=null){
     ++statusTicket;
     const wasOpen=!!until;
-    until=Number.isInteger(seconds)&&seconds>0&&seconds<=28800?Date.now()+seconds*1000:0;
+    once=single&&seconds>0;
+    onceKey=once?boundKey:null;
+    until=Number.isInteger(seconds)&&seconds>0&&seconds<=(once?300:28800)?Date.now()+seconds*1000:0;
     renderUnlock();
-    if(!until&&wasOpen){
-      if(menu?.value?.permission==="full")close();
+    if(wasOpen&&!usable(active)){
+      if(menu?.value?.permission==="full"&&!menu.otp)close();
       disarm(active);
       if(active)paint(active,!!(active.rid||active.pending));
     }
   }
-  async function refreshUnlock(){
-    const ticket=++statusTicket;
-    const status=await api({action:"otpStatus"});
+  async function refreshUnlock(s=active){
+    const ticket=++statusTicket,k=s&&key(s);
+    const status=await api({action:"otpStatus",...(s?.engine?target(s):{})});
     if(ticket===statusTicket){
-      timedAvailable=Number.isInteger(status.unlockSeconds);
-      setUnlock(status.unlockSeconds);
+      configured=status.configured;
+      setUnlock(configured?status.unlockSeconds:0,status.unlockOnce===true,status.unlockMatches===true?k:null);
     }
     return status;
   }
   function checkUnlock(){
-    if(host.open&&!locking)refreshUnlock().catch(()=>{});
+    if(host.open&&!locking&&!menu?.verifying)refreshUnlock().catch(()=>{});
   }
   async function lockNow(){
     if(locking)return;
@@ -195,6 +202,35 @@
     return s?.capable === true ? {...defaults(), ...choices.get(key(s))} : defaults();
   }
 
+  const touch = () => navigator.maxTouchPoints > 0 || matchMedia("(pointer: coarse)").matches;
+
+  function holdUntilClick(event) {
+    // A WebKit tap blurs the field before click. Keep the buttons from moving
+    // out from under the finger when the keyboard layout collapses.
+    if(touch()&&document.activeElement?.matches(".otpDigits,.cc-answer"))event.preventDefault();
+  }
+
+  // Keep the document and the chat transcript stationary while a panel shrinks.
+  function reveal(panel, field) {
+    const box=panel.getBoundingClientRect(),target=field.getBoundingClientRect();
+    if(target.top<box.top)panel.scrollTop+=target.top-box.top-4;
+    else if(target.bottom>box.bottom)
+      panel.scrollTop+=Math.min(target.top-box.top,target.bottom-box.bottom+4);
+  }
+
+  function showSheet(shell, header, caption, body, footer) {
+    const scroll = el("div", "cc-scroll");
+    scroll.append(header, caption, body);
+    shell.append(scroll, footer);
+    sheet.replaceChildren(shell);
+    // Safari doesn't always focus tapped buttons. Otherwise dialog.close()
+    // restores the composer and brings the keyboard back after a tap.
+    if (touch() && document.activeElement?.matches("textarea,input,[contenteditable=true]"))
+      menu.trigger.focus({preventScroll:true});
+    if(!sheet.open)sheet.showModal();
+    place();
+  }
+
   function close() {
     if (!menu) return false;
     const {trigger, finish} = menu;
@@ -212,70 +248,185 @@
     if(value?.permission==="full")choices.set(key(s),{...value,permission:"read"});
   }
 
-  // The OTP only travels in the first send POST. The browser handles the HttpOnly cookie.
-  function confirmTurn(s,input) {
-    if(menu || s!==active || !host.open || s.rid || s.queued || locking)return Promise.resolve(null);
-    if(remaining())return Promise.resolve({useUnlock:true});
-    disarm(s);
-    return new Promise(resolve=>{
-      const shell=el("div","cc-shell"),head=el("div","cc-bar"),body=el("div","cc-body otpBody");
-      const title=el("h3","","Xác nhận toàn quyền");title.id="cc-title";
-      const dismiss=button("cc-x","",close);
-      dismiss.setAttribute("aria-label","Hủy");dismiss.append(icon("close"));head.append(title,dismiss);
-      const code=el("input","otpDigits");
-      code.id="turnOtp";code.type="password";code.inputMode="numeric";code.autocomplete="one-time-code";
-      code.placeholder="••••••";code.maxLength=6;code.setAttribute("aria-label","Mã OTP 6 số");
-      const caption=el("span","cc-caption",engineName(s.engine)+" · "+(s.title||"Phiên mới"));
-      const warning=el("p","otpWarning","Agent có thể chạy lệnh, truy cập mạng và sửa hoặc xóa file ngoài project mà không hỏi lại.");
-      const note=el("p","cc-note");
-      const duration=el("fieldset","cc-efforts otpDuration");
-      duration.append(el("legend","","Thời hạn xác thực"));
-      let hours=timedAvailable?4:0;
-      const actions=el("div","cc-actions"),send=button("cc-primary otpSend","",submit);
-      function choose(n){
-        hours=n;
-        send.textContent=n?"Gửi và mở "+n+" giờ":"Gửi một lượt";
-        note.textContent=(n?"Áp dụng cho workspace này trên trình duyệt hiện tại. Khi đổi phiên, bạn cần chọn lại Toàn quyền.":"Sau lượt này, Chat trở về Chỉ đọc.")+
-          (s.engine==="codex"?" Codex dùng nhánh tạm, không lưu vào phiên gốc.":"");
+  // This sheet only establishes the browser grant. No draft, attachment or
+  // message is sent. Even the first turn must use the server's HttpOnly cookie.
+  function openUnlock(previous) {
+    const s=previous.session, selectedKey=key(s);
+    if(menu!==previous||s!==active||!host.open||s.rid||s.queued||locking)return;
+    const shell=el("div","cc-shell"),head=el("div","cc-bar"),body=el("div","cc-body otpBody");
+    const title=el("h3","","Mở Toàn quyền");title.id="cc-title";
+    const dismiss=button("cc-x","",close);
+    dismiss.setAttribute("aria-label","Hủy");dismiss.append(icon("close"));head.append(title,dismiss);
+    const code=el("input","otpDigits");
+    code.id="turnOtp";code.type="password";code.inputMode="numeric";code.autocomplete="one-time-code";
+    code.enterKeyHint="done";code.pattern="[0-9]{6}";
+    code.placeholder="Nhập 6 số";code.maxLength=6;code.setAttribute("aria-label","Mã OTP 6 số");
+    const caption=el("span","cc-caption",engineName(s.engine)+" · "+(s.title||"Phiên mới"));
+    const warning=el("p","otpWarning","Agent có thể chạy lệnh, truy cập mạng và sửa hoặc xóa tệp ngoài dự án mà không hỏi lại.");
+    const note=el("p","cc-note");
+    const duration=el("fieldset","cc-efforts otpDuration");
+    duration.append(el("legend","","Thời hạn xác thực"));
+    const actions=el("div","cc-actions"),submitButton=button("cc-primary otpSend","",submit);
+    duration.onmousedown=actions.onmousedown=holdUntilClick;
+    const cancel=button("cc-secondary","Hủy",close);
+    let hours=4, ready=false, setupTimer, setupUntil=0, setupRequest=0;
+    function choose(n){
+      hours=n;
+      submitButton.textContent=n?"Mở "+n+" giờ":"Mở một lượt";
+      note.textContent=(n?"Dùng cho workspace này trên trình duyệt hiện tại.":
+        "Chỉ dùng cho phiên này, trong vòng 5 phút.")+
+        (s.engine==="codex"?" Codex dùng nhánh tạm, không lưu vào phiên gốc.":"");
+      if(code.isConnected&&touch())code.focus({preventScroll:true});
+    }
+    for(const n of [0,4,6,8])duration.append(radio("duration",n,hours,n?n+" giờ":"Một lượt",choose));
+    choose(hours);
+    const label=el("label","otpLabel","Mã OTP");label.htmlFor=code.id;
+    const count=el("span","otpCount");
+    count.id="otpCount";count.setAttribute("role","status");label.append(count);
+    const field=el("div","otpField"),footer=el("div","otpFooter");
+    const error=el("p","otpError");error.id="otpError";error.setAttribute("role","alert");
+    code.setAttribute("aria-describedby","otpCount otpError");
+    const setup=el("div","otpSetup");
+    field.append(label,code,error);footer.append(field,actions);
+    body.append(warning,duration,note,setup);
+    actions.append(cancel,submitButton);
+    s.confirming=true;
+    const m=menu={trigger:permissionButton,session:s,otp:true,finish:()=>{
+      clearTimeout(setupTimer);
+      code.value="";s.confirming=false;schedule(s);
+    }};
+    const current=()=>menu===m&&s===active&&selectedKey===activeKey&&host.open;
+    function sync(){
+      const left=6-code.value.length;
+      count.textContent=m.verifying?"Đang xác thực…":!ready?"Đang kiểm tra…":
+        left===6?"Chưa nhập mã":left?"Còn "+left+" số":"Đã đủ 6 số";
+      submitButton.disabled=!ready||!!left||m.verifying;
+      duration.disabled=cancel.disabled=dismiss.disabled=code.readOnly=!!m.verifying;
+    }
+    function form(show){
+      field.hidden=duration.hidden=note.hidden=submitButton.hidden=!show;
+      setup.hidden=show;
+      sync();place();
+    }
+    async function check(){
+      clearTimeout(setupTimer);
+      const request=++setupRequest;
+      ready=false;
+      try{
+        const status=await refreshUnlock(s);
+        if(!current()||request!==setupRequest)return;
+        if(status.configured){
+          ready=true;
+          form(true);
+          if(!touch())code.focus({preventScroll:true});
+          return;
+        }
+        code.value="";
+        const local=otpLocal();
+        if(status.available&&local&&setupUntil>Date.now()){
+          setupTimer=setTimeout(check,2500);
+          return;
+        }
+        const info=el("p","cc-note",!status.available?otpPlatform:local?
+          "Dùng ứng dụng xác thực trên điện thoại để quét mã QR trên máy này.":
+          "Mở Monitor trên máy chạy Chat rồi chọn Thiết lập OTP.");
+        setup.replaceChildren(info);
+        if(status.available&&local)setup.append(button("cc-secondary","Thiết lập OTP",async()=>{
+          const attempt=++setupRequest;
+          try{
+            clearTimeout(setupTimer);
+            const result=await api({action:"setupOtp"});
+            if(!current()||attempt!==setupRequest)return;
+            if(result.configured)return check();
+            if(!result.opened)throw Error("Chưa mở được cửa sổ thiết lập OTP.");
+            setupUntil=Date.now()+300000;
+            info.textContent="Trong cửa sổ AutoAI Monitor, bấm Tạo mã QR. Quét mã rồi nhập 6 số vào cửa sổ đó.";
+            setupTimer=setTimeout(check,2500);
+          }catch(e){
+            if(!current()||attempt!==setupRequest)return;
+            setupUntil=0;info.textContent=e.message;
+          }
+        }));
+        setup.append(button("cc-secondary","Kiểm tra lại",check));
+        form(false);
+      }catch(e){
+        if(!current()||request!==setupRequest)return;
+        setupUntil=0;
+        code.value="";
+        setup.replaceChildren(el("p","cc-note",e.message),button("cc-secondary","Thử lại",check));
+        form(false);
       }
-      if(timedAvailable)for(const n of [0,4,6,8])duration.append(radio("duration",n,hours,n?n+" giờ":"Một lượt",choose));
-      duration.hidden=!timedAvailable;
-      choose(hours);
-      const label=el("label","otpLabel","Mã 6 số trong ứng dụng xác thực");label.htmlFor=code.id;
-      const files=input.uploads?.map(item=>item.name).join(", ");
-      body.append(warning,el("div","otpPrompt",input.text+(files?"\n\nTệp đính kèm · "+files:"")),duration,note,label,code);
-      actions.append(button("cc-secondary","Hủy",close),send);
-      function submit(){
-        if(menu!==m||!/^[0-9]{6}$/.test(code.value))return;
-        const otp=code.value;code.value="";m.finish=null;close();
-        resolve(hours?{otp,unlockHours:hours}:{otp});
+    }
+    async function submit(){
+      if(!current()||!ready||m.verifying||locking||s.queued||s.rid||!/^\d{6}$/.test(code.value))return;
+      m.verifying=true;
+      ++statusTicket;
+      const pending=api({action:"unlockFull",...target(s),otp:code.value,unlockHours:hours});
+      code.value="";error.textContent="";sync();
+      try{
+        const result=await pending;
+        if(!current()){checkUnlock();return}
+        if(result.unlockOnce!==(hours===0)||!Number.isInteger(result.unlockSeconds)||
+            result.unlockSeconds<=0||result.unlockSeconds>(hours?hours*3600:300))
+          throw Error("Máy nguồn chưa xác nhận thời hạn. Hãy kiểm tra lại.");
+        // A network response alone does not prove Safari accepted the cookie.
+        const status=await refreshUnlock(s);
+        if(!current())return;
+        if(!usable(s)||once!==(hours===0)||status.unlockSeconds>result.unlockSeconds)
+          throw Error("Trình duyệt chưa giữ được phiên xác thực. Kiểm tra cookie rồi thử lại.");
+        choices.set(selectedKey,{...selection(s),permission:"full"});
+        m.verifying=false;close();paint(s,false);
+      }catch(e){
+        if(!current())return;
+        m.verifying=false;
+        error.textContent=e.message;
+        code.setAttribute("aria-invalid","true");
+        sync();place();code.focus({preventScroll:true});
+        if(!e.known)checkUnlock();
       }
-      send.disabled=true;
-      code.oninput=()=>{code.value=code.value.replace(/[^0-9]/g,"");send.disabled=code.value.length!==6};
-      code.onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();submit()}};
-      const m=menu={trigger:permissionButton,session:s,finish:()=>{code.value="";resolve(null)}};
-      shell.append(head,caption,body,actions);sheet.replaceChildren(shell);sheet.showModal();place();code.focus();
-    });
+    }
+    code.oninput=()=>{
+      code.value=code.value.replace(/[^0-9]/g,"");
+      error.textContent="";code.removeAttribute("aria-invalid");sync();
+    };
+    code.onkeydown=e=>{if(e.key==="Enter"&&!e.isComposing){e.preventDefault();submit()}};
+    setup.append(el("p","cc-note","Đang kiểm tra OTP…"));
+    form(configured!==false);
+    showSheet(shell,head,caption,body,footer);
+    // Keep focus in the tap handler. iOS won't summon a keypad after an await.
+    if(!field.hidden)code.focus({preventScroll:true});
+    check();
   }
 
-  function fullResult(s,seconds){
-    if(!seconds||s!==active||!host.open||locking)return;
-    setUnlock(seconds);
-    if(remaining())choices.set(key(s),{...selection(s),permission:"full"});
+  function authorization(s){
+    if(s!==active||menu||!host.open||s.rid||s.queued||locking)return null;
+    if(usable(s))return {useUnlock:true};
+    disarm(s);
+    warn("Quyền đã hết hạn. Chọn lại Toàn quyền để mở khóa trước khi gửi.",false);
+    return null;
+  }
+
+  function fullResult(){
+    if(once)setUnlock(0);
   }
 
   function place() {
     if (!menu || !sheet.open) return;
     const r = host.getBoundingClientRect(), t = menu.trigger.getBoundingClientRect();
-    const mobile = r.width <= 820;
+    const mobile = r.width <= 820 || (r.width <= 1024 && touch());
+    sheet.classList.toggle("cc-bottom",mobile);
+    sheet.classList.toggle("cc-short",r.height <= 340);
     const x = menu.trigger === modelButton ? t.left : t.right - sheet.offsetWidth;
     sheet.style.left = (mobile ? r.left : Math.max(r.left + 10, Math.min(x, r.right - sheet.offsetWidth - 10))) + "px";
-    sheet.style.top = (mobile ? r.bottom - sheet.offsetHeight :
-      Math.max(r.top + 10, t.top - sheet.offsetHeight - 7)) + "px";
+    // The host publishes both values as the visual viewport pans on iOS.
+    // A top-only change won't fire ResizeObserver.
+    sheet.style.top = mobile
+      ? "calc(var(--top, 0px) + var(--screen, 100dvh) - "+sheet.offsetHeight+"px)"
+      : Math.max(r.top + 10, Math.min(t.top - sheet.offsetHeight - 7, r.bottom - sheet.offsetHeight - 10))+"px";
   }
 
   function init(handlers) {
-    ({api, warn} = handlers);
+    ({api, warn, schedule} = handlers);
     if (host) return;
     host = byId("agentChat");
     otpEntries();
@@ -284,8 +435,8 @@
     sheet = el("dialog", "cc-sheet");
     sheet.id = "chatSettings";
     sheet.setAttribute("aria-labelledby", "cc-title");
-    sheet.oncancel = e => { e.preventDefault(); e.stopPropagation(); close(); };
-    sheet.onclick = e => { if (e.target === sheet) close(); };
+    sheet.oncancel = e => { e.preventDefault(); e.stopPropagation(); if(!menu?.verifying)close(); };
+    sheet.onclick = e => { if (e.target === sheet&&!menu?.verifying) close(); };
     sheet.onkeydown = e => e.stopPropagation();
     host.append(sheet);
     const makeTrigger = id => {
@@ -302,15 +453,17 @@
     const observer = new ResizeObserver(place);
     observer.observe(sheet);
     observer.observe(host);
-    window.visualViewport?.addEventListener("resize", place);
-    window.visualViewport?.addEventListener("scroll", place);
+    host.addEventListener("chatviewport", () => {
+      place();
+      const answer=host.querySelector(".cc-answer:focus");
+      if(answer)reveal(answer.closest(".cc-details"),answer);
+    });
   }
 
   function paint(s, busy) {
     const k = key(s);
     if (s !== active || k !== activeKey) {
       const promoted=s===active&&s.id&&activeKey===s.engine+"/draft";
-      if(!active)checkUnlock();
       if(activeKey&&choices.get(activeKey)?.permission==="full"&&!(promoted&&remaining()))
         choices.set(activeKey,{...choices.get(activeKey),permission:"read"});
       close();
@@ -325,6 +478,7 @@
       }
       active = s;
       activeKey = k;
+      checkUnlock();
     }
     const disabled = s.capable !== true || !s.engine || !!busy || !!s.pending || !!s.reason || s.ready === false;
     if (disabled) close();
@@ -356,6 +510,7 @@
     bar.append(title, dismiss);
     const footer = el("div", "cc-actions"), submit = button("cc-primary", "Áp dụng", () => {
       if (menu !== m || m.session !== active || m.trigger.disabled) return;
+      if (m.value.permission==="full"&&!usable(s)){openUnlock(m);return}
       choices.set(activeKey, {...m.value});
       close();
       paint(s, false);
@@ -363,13 +518,10 @@
     const m = menu = {trigger, session: s, value: selection(s), body, submit};
     const caption = el("div", "cc-caption", engineName(s.engine) + " · Lượt tiếp theo");
     footer.append(button("cc-secondary", "Hủy", close), submit);
-    shell.append(bar, caption, body, footer);
-    sheet.replaceChildren(shell);
     trigger.setAttribute("aria-expanded", "true");
     if (permissions) renderPermissions(m);
     else loadModels(m);
-    sheet.showModal();
-    place();
+    if(menu===m)showSheet(shell,bar,caption,body,footer);
   }
 
   function radio(group, value, current, label, onChange, hint, symbol) {
@@ -404,43 +556,27 @@
     notes.full = "Có thể chạy lệnh và thay đổi file ngoài project mà không hỏi lại.";
     const list = el("fieldset", "cc-list"), setup=el("div","otpSetup");
     list.setAttribute("aria-label", "Quyền của Agent");
-    const check=async()=>{
-      m.submit.disabled=true;
-      setup.replaceChildren(el("p","cc-note","Đang kiểm tra khóa OTP trên PC…"));
-      try {
-        const status=await refreshUnlock();
-        if(menu!==m||m.value.permission!=="full")return;
-        if(status.configured){
-          m.submit.disabled=false;
-          setup.replaceChildren(el("p","cc-note",remaining()
-            ?"Đã xác thực trên trình duyệt này. Còn "+timeLeft()+"."
-            :timedAvailable?"Khi gửi, nhập OTP cho một lượt hoặc chọn 4, 6, 8 giờ.":"Bạn sẽ nhập OTP khi bấm gửi."));
-        }else if(!status.available){
-          setup.replaceChildren(el("p","cc-note",otpPlatform));
-        }else{
-          const local=otpLocal();
-          const note=el("p","cc-note",local?"Ghép nối ứng dụng xác thực trên điện thoại với PC này."
-            :"Mở Monitor trên máy Windows đang chạy Chat rồi bấm Thiết lập OTP.");
-          setup.replaceChildren(note);
-          if(local)setup.append(button("cc-secondary","Thiết lập OTP",()=>enrollment(check)));
-          setup.append(button("cc-secondary","Kiểm tra lại",check));
-        }
-        place();
-      } catch(e) {
-        if(menu===m&&m.value.permission==="full")setup.replaceChildren(el("p","cc-note",e.message),button("cc-secondary","Thử lại",check));
-      }
-    };
     const set = value => {
       m.value.permission = value;
-      m.submit.textContent = value === "full" ? "Chọn Toàn quyền" : value === "edit" ? "Cho phép sửa" : value === "ask" ? "Bật hỏi trước" : "Áp dụng";
+      m.submit.textContent = value === "full" ? "Dùng Toàn quyền" : value === "edit" ? "Cho phép sửa" : value === "ask" ? "Bật hỏi trước" : "Áp dụng";
       m.submit.disabled=false;
       setup.hidden=value!=="full";
-      if(value==="full"){
-        if(m.session.queued){
-          m.submit.disabled=true;setup.replaceChildren(el("p","cc-note","Hãy xóa tin chờ trước khi chọn Toàn quyền."));
-        }else check();
-        requestAnimationFrame(()=>setup.scrollIntoView({block:"nearest"}));
+      if(value!=="full")return;
+      if(m.session.queued||locking){
+        m.submit.disabled=true;
+        setup.replaceChildren(el("p","cc-note",locking?"Đang khóa quyền…":"Hãy xóa tin chờ trước khi chọn Toàn quyền."));
+      }else if(!usable(m.session)){
+        openUnlock(m);
+        return;
+      }else{
+        setup.replaceChildren(el("p","cc-note",(once?"Đã mở một lượt":"Đã xác thực trên trình duyệt này")+" · còn "+timeLeft()+"."),
+          button("cc-secondary","Đổi thời hạn",()=>openUnlock(m)));
       }
+      requestAnimationFrame(()=>{
+        if(menu!==m||setup.hidden)return;
+        const scroller=sheet.classList.contains("cc-short")?m.body.parentElement:m.body;
+        reveal(scroller,setup);
+      });
     };
     for (const [key, label] of Object.entries(modes)) {
       list.append(radio("permission", key, m.value.permission, label, set, notes[key], key));
@@ -574,6 +710,7 @@
     }
     const deny = button("cc-secondary", questions ? "Bỏ qua" : "Từ chối", () => send("deny"));
     const allow = button("cc-primary", questions ? "Gửi câu trả lời" : "Cho phép một lần", () => send("allow"));
+    actions.onmousedown=holdUntilClick;
     actions.append(deny, allow);
     card.append(head, body, actions);
     container.replaceChildren(card);
@@ -591,6 +728,7 @@
     };
     async function send(decision) {
       if ((decision === "deny" ? deny : allow).disabled || cards.get(container) !== state) return;
+      if(touch())card.querySelector(".cc-answer:focus")?.blur();
       state.sending = true;
       state.refresh();
       try {
@@ -608,12 +746,12 @@
 
   function reset() {
     close();
-    ++statusTicket;clearTimeout(countdown);until=0;byId("chatUnlock").hidden=true;
+    ++statusTicket;clearTimeout(countdown);until=0;once=false;onceKey=null;configured=undefined;byId("chatUnlock").hidden=true;
     choices.clear();
     catalogs.clear();
     for (const container of cards.keys()) request(container, null);
     active = activeKey = null;
   }
 
-  window.chatControls = {init, paint, selection, close, reset, request, disarm, confirmTurn, fullResult, checkUnlock};
+  window.chatControls = {init, paint, selection, close, reset, request, disarm, authorization, fullResult, checkUnlock};
 })();

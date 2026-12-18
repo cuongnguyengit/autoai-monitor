@@ -86,7 +86,8 @@
       const trigger=opener;
       close();
       if(restoreRail&&!mobile.matches)rail(true);
-      if(trigger?.isConnected)trigger.focus({preventScroll:true});
+      if(trigger?.isConnected&&!trigger.matches("textarea,input"))trigger.focus({preventScroll:true});
+      else if(matchMedia("(pointer:coarse)").matches)$("chatLog").focus({preventScroll:true});
       else focusInput();
     }
 
@@ -163,7 +164,9 @@
       const error=make("p","docGrantError");
       error.setAttribute("role","alert");cancel.type="button";cancel.onclick=dismiss;
       submit.type="submit";buttons.append(cancel,submit);
-      form.append(title,make("code","docFolderName",folder),help);
+      const details=make("div","docFolderDetails");
+      details.append(title,make("code","docFolderName",folder),help);
+      form.append(details);
       form.onkeydown=e=>e.stopPropagation();
       if(!configured){
         form.append(make("p","docFolderSetup","Trên PC, vào Chat → Chỉ đọc → Toàn quyền → Thiết lập OTP. Sau khi thiết lập, quay lại đây để mở tệp."));
@@ -172,7 +175,10 @@
         const duration=make("fieldset"),label=make("label","docFolderCode","Mã OTP 6 số");
         const digits=make("input","docFolderOtp");
         digits.type="password";digits.inputMode="numeric";digits.autocomplete="one-time-code";
-        digits.enterKeyHint="go";digits.placeholder="••••••";digits.maxLength=6;
+        digits.enterKeyHint="go";digits.pattern="[0-9]{6}";digits.maxLength=6;
+        buttons.onmousedown=e=>{
+          if(!matchMedia("(pointer:fine)").matches&&document.activeElement===digits)e.preventDefault();
+        };
         label.append(digits);
         let hours=4;
         duration.append(make("legend","","Thời hạn mở thư mục"));
@@ -182,8 +188,9 @@
           radio.onchange=()=>{if(radio.checked)hours=h};
           option.append(radio,make("span","",h+" giờ"));duration.append(option);
         }
-        form.append(duration,label);
-        if(granted&&granted!==folder)form.append(make("p","","Mở thư mục này sẽ khóa lại thư mục trước."));
+        details.append(duration);
+        if(granted&&granted!==folder)details.append(make("p","","Mở thư mục này sẽ khóa lại thư mục trước."));
+        form.append(label);
         submit.disabled=true;
         digits.oninput=()=>{
           digits.value=digits.value.replace(/[^0-9]/g,"");
@@ -207,13 +214,13 @@
           }catch(e){
             if(step!==ticket||s!==session())return;
             error.textContent=e.message;submit.textContent="Mở thư mục";
-            digits.disabled=duration.disabled=false;digits.focus();
+            digits.disabled=duration.disabled=false;digits.focus({preventScroll:true});
           }finally{digits.value="";changing=lock.disabled=false}
         };
       }
       form.append(error,buttons);
       view.replaceChildren(form);view.scrollTop=0;
-      if(!mobile.matches&&document.activeElement===$("closePreview"))
+      if(!mobile.matches&&matchMedia("(pointer:fine)").matches&&document.activeElement===$("closePreview"))
         (form.querySelector(".docFolderOtp")||submit).focus({preventScroll:true});
     }
     function heading(path){

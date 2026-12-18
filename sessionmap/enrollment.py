@@ -1,35 +1,39 @@
-"""Local Windows OTP setup, directly or from the loopback dashboard."""
+"""Local OTP setup. Only an interactive Linux CLI may fall back to a terminal."""
 from __future__ import annotations
 
-import os
 from pathlib import Path
 import queue
 import subprocess
 import sys
 import threading
 
-from . import otp_setup
+from . import full_access, otp_setup
 from .full_access import OtpError
 
 
-_WINDOWS = os.name == "nt"
-_UNSUPPORTED = ("Thiết lập OTP cần Windows và Python có Tcl/Tk. "
-                "Khóa được bảo vệ bằng tài khoản Windows hiện tại.")
-_FAILED = ("Không mở được cửa sổ thiết lập OTP. Hãy thử chạy Monitor với "
-           "--setup-otp trong cùng thư mục dự án trên Windows.")
+_LINUX = sys.platform == "linux"
+_UNSUPPORTED = "Thiết lập OTP cần Windows hoặc Linux trên máy nguồn."
+_FAILED = "Không mở được trình thiết lập OTP. Hãy chạy lại Monitor với --setup-otp trong thư mục dự án."
+_TERMINAL = ("Trong terminal riêng tại thư mục dự án, chạy autoai-monitor --setup-otp. "
+             "Nếu dùng npx hoặc .pyz, thay --chat bằng --setup-otp.")
 _ERRORS = {"tk": otp_setup.NO_TK, "display": otp_setup.NO_DISPLAY, "failed": _FAILED}
 _START = ("import sys;sys.path.insert(0,sys.argv[1]);from pathlib import Path;"
           "from sessionmap.enrollment import _child;_child(Path(sys.argv[2]))")
 
 
 def setup_otp(root: Path, *, _ready=None):
-    """Interactive --setup-otp. The QR and confirmation stay inside Tk."""
-    if not _WINDOWS:
+    """The web child has a readiness pipe, never a terminal enrollment path."""
+    if not full_access.otp_supported():
         raise OtpError(_UNSUPPORTED)
     try:
-        otp_setup.enroll(root, ready=_ready)
+        try:
+            otp_setup.enroll(root, ready=_ready)
+        except OtpError as exc:
+            if not _LINUX or _ready is not None or str(exc) not in (otp_setup.NO_TK, otp_setup.NO_DISPLAY):
+                raise
+            otp_setup.enroll_terminal(root)
     except Exception as exc:
-        if isinstance(exc, OtpError) and str(exc) in _ERRORS.values():
+        if isinstance(exc, OtpError) and str(exc) in (*_ERRORS.values(), *otp_setup.TERMINAL_ERRORS):
             raise
         raise OtpError(_FAILED) from None
 
@@ -68,7 +72,7 @@ def setup_launcher(root: Path, gate):
 
     def launch():
         nonlocal window
-        if not _WINDOWS or gate is None:
+        if not full_access.otp_supported() or gate is None:
             return {"error": _UNSUPPORTED}
         with lock:
             if gate.configured():
@@ -90,8 +94,9 @@ def setup_launcher(root: Path, gate):
                 if process.poll() is None:
                     process.kill()
                 process.wait(timeout=2)
-                return {"error": _ERRORS.get(status, _FAILED)}
+                message = _ERRORS.get(status, _FAILED)
+                return {"error": message + " " + _TERMINAL if _LINUX else message}
             except (OSError, RuntimeError, subprocess.SubprocessError):
-                return {"error": _FAILED}
+                return {"error": _TERMINAL if _LINUX else _FAILED}
 
     return launch

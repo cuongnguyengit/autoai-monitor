@@ -3,8 +3,10 @@
 #openChat{color:white;background:var(--brand);border-radius:10px;min-height:36px;padding:0 15px}
 #newChat:hover{background:#e5e2ff}
 #openChat:hover{color:white;background:#4036ae}
-body:has(#agentChat[open]){overflow:hidden}
+:is(html,body):has(#agentChat[open]){overflow:hidden;overscroll-behavior:none}
 #agentChat{
+  --chat-safe-top:env(safe-area-inset-top,0px);
+  --chat-safe-bottom:env(safe-area-inset-bottom,0px);
   --chat-ink:#292927;--chat-muted:#706f6a;--chat-panel:#fff;
   --chat-rule:#e7e6e2;--chat-accent:#b94b24;--chat-rail:#f8f8f6;
   --chat-raised:var(--chat-panel);--chat-code:var(--chat-panel);
@@ -17,7 +19,8 @@ body:has(#agentChat[open]){overflow:hidden}
   color:var(--chat-ink);background:var(--chat-panel);border:none;box-shadow:none;
   width:100%;max-width:none;height:var(--screen,100dvh);max-height:none;
   position:fixed;inset:var(--top,0) 0 auto;margin:0;border-radius:0;overflow:hidden;
-  padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  padding:var(--chat-safe-top) env(safe-area-inset-right) var(--chat-safe-bottom) env(safe-area-inset-left);
+  overflow:clip;overscroll-behavior:none;
   font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif;
   color-scheme:light dark;
 }
@@ -134,6 +137,7 @@ body:has(#agentChat[open]){overflow:hidden}
 #fileHelp{display:block;padding:6px 8px 2px;color:var(--chat-muted);font-size:11.5px}
 #chatHint,#chatQueue{padding:8px 11px;margin-bottom:7px;background:var(--accentWash);border-radius:9px;gap:9px;font-size:13px}
 #chatHint button{margin-left:auto;white-space:nowrap;color:var(--chat-accent);font-weight:620}
+#chatRestored{display:block;font-size:12px;font-weight:500}
 #chatQueue b{white-space:nowrap;color:var(--chat-accent)}
 #chatQueue span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #findBar{background:var(--chat-rail);padding:5px 14px;border-bottom:1px solid var(--chat-rule);font-size:13px}
@@ -164,13 +168,13 @@ body:has(#agentChat[open]){overflow:hidden}
   #agentChat #chatAction{width:39px;height:39px}
   .codeLine code{line-height:2.7;min-height:2.7em}
 }
-@media(max-width:820px){
+@media(max-width:820px),(pointer:coarse) and (max-width:1024px) and (max-height:530px){
   #agentChat{--gutter:14px}
   #chatRail,#chatScrim,#sourcePreview{position:absolute;inset:0;z-index:12}
-  #chatRail,#sourcePreview{top:env(safe-area-inset-top);height:calc(100% - env(safe-area-inset-top) - env(safe-area-inset-bottom))}
-  #chatRail{width:min(330px,88vw)}
+  #chatRail,#sourcePreview{top:var(--chat-safe-top);height:calc(100% - var(--chat-safe-top) - var(--chat-safe-bottom))}
+  #chatRail{width:min(330px,88vw);padding-left:env(safe-area-inset-left)}
   #chatScrim{z-index:11;background:#13151960}
-  #sourcePreview{width:100%}
+  #sourcePreview{width:100%;padding-inline:env(safe-area-inset-left) env(safe-area-inset-right)}
   .chatHead{height:54px;padding:0 8px;gap:1px}
   #chatSymbol{display:none}
   #chatLog .chatWidth{padding-block:16px 2px}
@@ -201,6 +205,60 @@ body:has(#agentChat[open]){overflow:hidden}
 }
 @media(max-width:379px){#chatPermission svg,#chatKeys{display:none}.chatHead{padding-inline:3px}#agentChat .chatHead .icon{width:35px}}
 @media(max-height:510px){.chatHead{height:43px}.chatFoot{padding-block:3px}.chatStatus{display:none}#chatStart{padding-top:10px}#welcomeLogo{display:none}}
+
+/* The layout viewport (and its media queries) can stay full-height behind
+   the iOS keyboard. Use the measured space above it, including in a PWA. */
+@media(pointer:coarse){
+  #agentChat :is(#chatText,#findText,#railQuery,#fileQuery,#pdfPage){font-size:16px}
+}
+#agentChat.keyboard-open{--chat-safe-bottom:0px}
+#agentChat.keyboard-open #chatPane{container:chat / size}
+#agentChat.keyboard-open .chatFoot{
+  display:flex;flex-direction:column;flex:0 1 auto;min-height:0;padding-block:3px 5px
+}
+#agentChat.keyboard-open #chatExtras{min-height:0;overflow:auto;overscroll-behavior:contain}
+#agentChat.keyboard-open .chatStatus,
+#agentChat.keyboard-open #chatPane:has(#findText:focus) .chatFoot,
+#agentChat.keyboard-open .chatFoot:has(#chatRequest:focus-within) :is(#composer,#chatUnlock,#chatQueue){display:none}
+#agentChat.keyboard-open #composer{flex:none;padding:6px}
+#agentChat.keyboard-open #chatText{min-height:32px;overscroll-behavior:contain;margin-bottom:0}
+#agentChat.keyboard-open #chatHint{padding:5px 9px;margin-bottom:5px}
+#agentChat.keyboard-open :is(#chatHint [role=status],#uploadNotice span,#artPermissionHint){
+  max-height:clamp(34px,calc(var(--screen)*.12),70px);overflow:auto;overscroll-behavior:contain;
+}
+#agentChat.keyboard-open #filePicker{
+  display:flex;flex-direction:column;max-height:var(--picker-room);overflow:auto;overscroll-behavior:contain;
+}
+#agentChat.keyboard-open #fileItems{min-height:0}
+#agentChat.keyboard-open #fileHelp{display:none}
+#agentChat.keyboard-compact .chatHead{height:40px}
+#agentChat.keyboard-compact #chatMode,#agentChat.keyboard-compact #welcomeLogo{display:none}
+#agentChat.keyboard-compact #chatStart{padding-block:4px}
+#agentChat.keyboard-compact #chatStart h2{font-size:18px}
+#agentChat.keyboard-compact #chatStart p{margin:4px 0}
+#agentChat.keyboard-compact #composer{padding:3px 5px}
+#agentChat.keyboard-compact .chatFoot{padding-block:2px}
+#agentChat.keyboard-compact #chatUnlock{font-size:12px;margin-bottom:2px}
+#agentChat.keyboard-compact #revokeUnlock{min-height:30px}
+@media(min-width:560px){
+  #agentChat.keyboard-compact #composer{
+    display:grid;grid-template-columns:minmax(0,1fr) minmax(0,min(56%,405px));align-items:center;column-gap:5px
+  }
+  #agentChat.keyboard-compact #composer>:is(#allPicks,#uploadNotice,#artPermissionHint){grid-column:1/-1}
+  #agentChat.keyboard-compact #chatText{grid-column:1;min-width:0}
+  #agentChat.keyboard-compact .composeTools{grid-column:2}
+}
+@container chat (min-width:480px) and (max-height:225px){
+  #agentChat.keyboard-compact #composer:has(.uploadChip,.fileChip){
+    grid-template-columns:84px minmax(0,1fr) minmax(0,min(50%,360px))
+  }
+  #agentChat.keyboard-compact #composer:has(.uploadChip,.fileChip) #allPicks{grid-column:1}
+  #agentChat.keyboard-compact #composer:has(.uploadChip,.fileChip) #chatText{grid-column:2}
+  #agentChat.keyboard-compact #composer:has(.uploadChip,.fileChip) .composeTools{grid-column:3}
+  #agentChat.keyboard-compact .uploadChip[data-state=ready] .upLabel{display:none}
+  #agentChat.keyboard-compact #uploadList:not(:empty){padding:0}
+  #agentChat.keyboard-compact #chatHint{margin-bottom:3px;padding-block:4px}
+}
 
 /* Keep transcript typography separate from the monitor's tables and panels. */
 .msgBody.markdown {
