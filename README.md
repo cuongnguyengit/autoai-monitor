@@ -7,23 +7,27 @@ Xem **token, thời gian xử lý và đường gọi giữa Codex với Claude 
 Trong thư mục dự án tin cậy, dùng Python 3.11+ có pip, Node.js 22.18+ có npm và npx, Git và CLI đã đăng nhập. Nếu đang chạy bản cũ, hãy dừng Monitor rồi chạy lệnh sau tại thư mục gốc.
 
 ```sh
-npx -y github:cuongnguyengit/autoai-monitor#v1.3.0 --setup --chat
+npx -y github:cuongnguyengit/autoai-monitor#v1.3.1 --setup --chat
 ```
 
 Các lần sau chỉ cần `--chat`. Dùng `--setup-artifacts --chat` nếu đã cài bộ đọc. Với bản apt hoặc Python, thay phần trước các tùy chọn bằng `autoai-monitor` hoặc `python tools/autoai-monitor.pyz`. Trên Linux, chạy lệnh thiết lập bằng tài khoản thường.
+
+### Cập nhật khi Claude Code báo chưa xác nhận phiên
+
+Nếu đang dùng bản 1.3.0, dừng Monitor cũ sau khi lượt đang chạy kết thúc. Tại thư mục dự án, chạy `npx -y github:cuongnguyengit/autoai-monitor#v1.3.1 --chat` hoặc cập nhật [gói apt](#cài-bằng-apt-trên-ubuntu-và-debian) rồi chạy `autoai-monitor --chat`. Mở lại đúng phiên và kiểm tra lịch sử trước khi gửi lại bản nháp. Monitor không tự gửi lại. Khởi động lại Chat sẽ kết thúc thời hạn xác thực hiện tại. Bạn có thể dùng mã mới từ ứng dụng xác thực đã ghép nối.
 
 ### OTP trên Ubuntu và Windows
 
 Dừng Monitor cũ, mở terminal tại thư mục gốc của dự án rồi chạy bằng **cùng tài khoản** dùng cho Chat. Với npx, dùng lệnh sau.
 
 ```sh
-npx -y github:cuongnguyengit/autoai-monitor#v1.3.0 --setup-otp --chat
+npx -y github:cuongnguyengit/autoai-monitor#v1.3.1 --setup-otp --chat
 ```
 
 Trên Ubuntu Desktop, nếu muốn dùng cửa sổ QR, cài `sudo apt install python3-tk`. Nếu dùng gói apt của Monitor, có thể cập nhật và thiết lập như sau.
 
 ```sh
-curl -fL https://github.com/cuongnguyengit/autoai-monitor/releases/download/v1.3.0/autoai-monitor.deb -o /tmp/autoai-monitor.deb
+curl -fL https://github.com/cuongnguyengit/autoai-monitor/releases/download/v1.3.1/autoai-monitor.deb -o /tmp/autoai-monitor.deb
 sudo apt install /tmp/autoai-monitor.deb python3-tk
 autoai-monitor --setup-otp --chat
 ```
@@ -47,7 +51,7 @@ Mỗi dự án có khóa riêng. Trình thiết lập giữ nguyên khóa đã c
 Mở terminal tại thư mục project rồi chạy một lệnh.
 
 ```sh
-npx -y github:cuongnguyengit/autoai-monitor#v1.3.0
+npx -y github:cuongnguyengit/autoai-monitor#v1.3.1
 ```
 
 Cần Node.js 18+ có npx, Git và Python 3.11+. Lệnh tải Monitor từ GitHub rồi mở trình duyệt. Giữ terminal mở và nhấn `Ctrl+C` để dừng. Chế độ dashboard này không tạo tệp cấu hình trong dự án.
@@ -55,7 +59,7 @@ Cần Node.js 18+ có npx, Git và Python 3.11+. Lệnh tải Monitor từ GitHu
 Để dùng **Chat và gửi ảnh, PDF, Word, Excel**, cài và đăng nhập Codex CLI hoặc Claude Code trên máy đó. Từ thư mục dự án tin cậy, chạy lệnh này thay cho lệnh trên.
 
 ```sh
-npx -y github:cuongnguyengit/autoai-monitor#v1.3.0 --chat --setup-uploads
+npx -y github:cuongnguyengit/autoai-monitor#v1.3.1 --chat --setup-uploads
 ```
 
 Lần đầu, `--setup-uploads` dùng pip tải các bộ đọc tệp vào `~/.autoai-monitor/readers/`. Không cài thư viện vào project hay Python hệ thống. Lần sau có thể bỏ `--setup-uploads`. Nếu có nhiều Python, đặt biến môi trường `AUTOAI_MONITOR_PYTHON` thành đường dẫn tuyệt đối đến trình thông dịch bạn muốn dùng.

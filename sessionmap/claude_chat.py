@@ -7,6 +7,7 @@ import re
 import signal
 import subprocess
 import threading
+import time
 from contextlib import contextmanager, suppress
 from pathlib import Path
 
@@ -29,7 +30,10 @@ _EDITS = ("Write", "Edit")
 _SHELLS = ("Bash", "PowerShell")
 _INIT = {"type": "control_request", "request_id": "monitor-init", "request": {"subtype": "initialize"}}
 _FAILED = "Không thể hoàn tất yêu cầu Claude Code."
-_NO_INIT = "Claude Code chưa xác nhận phiên. Kiểm tra trình khởi chạy và đăng nhập trên máy nguồn."
+_NO_INIT = "Claude Code chưa xác nhận phiên. Kiểm tra lịch sử trước khi gửi lại."
+_NO_ACK = "Claude Code chưa xác nhận khởi tạo. Chưa gửi tin nhắn. Kiểm tra phiên bản CLI trên máy nguồn."
+_MAX_STARTUP_ROWS = 64
+_STARTUP_SECONDS = 60
 _BAD_ID = "Claude Code trả về mã phiên không khớp. Đã dừng."
 _TOOLS_ERROR = "Claude Code báo công cụ ngoài danh sách được phép. Đã dừng."
 _ROUTING_ERROR = "Chưa xác nhận được chế độ chọn tài khoản của CC Auto. Kiểm tra cc-account session-routing status trên PC."
@@ -161,13 +165,71 @@ def _send(stream, data):
     stream.flush()
 
 
-def _initialize(process, session_id, prompt, images):
-    _send(process.stdin, _INIT)
-    row = json.loads(process.stdout.readline())
-    reply = row.get("response", {})
-    if (row.get("type") != "control_response" or reply.get("subtype") != "success"
-            or reply.get("request_id") != _INIT["request_id"]):
+def _decode(line):
+    try:
+        row = json.loads(line)
+    except ValueError:
+        row = None
+    if not isinstance(row, dict):
+        raise _Diagnostic("Trình khởi chạy Claude Code trả về dữ liệu ngoài định dạng JSON.")
+    return row
+
+
+def _startup_notice(row):
+    """Ignore only passive notifications. They never establish session identity."""
+    kind, subtype = row.get("type"), row.get("subtype")
+    reply = row.get("response")
+    failed_reply = kind == "control_response" and isinstance(reply, dict) and reply.get("subtype") == "error"
+    if (row.get("error") or row.get("errors") or row.get("is_error") or row.get("prevent_continuation")
+            or kind == "error" or kind == "result" and subtype != "success" or failed_reply):
+        # Claude can reject --resume before acknowledging initialize. Classify
+        # locally, never forward SDK diagnostics, paths or account identifiers.
+        details = [row.get("error"), row.get("result")]
+        if failed_reply:
+            details.append(reply.get("error"))
+        if isinstance(row.get("errors"), list):
+            details.extend(row["errors"][:8])
+        reason = " ".join(s[:2048].lower() for s in details if isinstance(s, str))
+        if "no conversation found" in reason or "session not found" in reason:
+            raise _Diagnostic("Claude Code không tìm thấy phiên cần tiếp tục. Kiểm tra thư mục dự án và CLAUDE_CONFIG_DIR trên máy nguồn.")
+        if "this session was started with" in reason or "--allow-account-switch" in reason:
+            raise _Diagnostic("Tài khoản hiện tại khác tài khoản đã mở phiên. Hãy kiểm tra và xác nhận trong Claude Code trên máy nguồn.")
+        if any(code in reason for code in ("authentication_failed", "authentication_error", "not logged in", "invalid api key")):
+            raise _Diagnostic("Claude Code chưa xác thực được tài khoản trên máy nguồn.")
+        if any(code in reason for code in ("rate_limit", "rate limit", "billing_error")):
+            raise _Diagnostic("Claude Code báo đã chạm hạn mức hoặc có vấn đề thanh toán.")
+        raise _Diagnostic("Claude Code từ chối khởi tạo phiên. Hãy thử mở phiên trong Claude Code trên máy nguồn.")
+    if (row.get("permission_denials") or row.get("parent_tool_use_id") or row.get("tool_use_id")
+            or row.get("request") or row.get("isReplay")):
         raise _Diagnostic(_NO_INIT)
+    if kind == "rate_limit_event":
+        info = row.get("rate_limit_info")
+        if isinstance(info, dict) and info.get("status") == "rejected":
+            raise _Diagnostic("Claude Code báo đã chạm hạn mức hoặc có vấn đề thanh toán.")
+        return isinstance(info, dict) and info.get("status") in ("allowed", "allowed_warning")
+    return kind == "keep_alive" or (kind == "system" and subtype in ("ui_invalidate", "status", "informational"))
+
+
+def _initialize(process, session_id, prompt, images, stop=None):
+    _send(process.stdin, _INIT)
+    for _ in range(_MAX_STARTUP_ROWS):
+        line = process.stdout.readline()
+        if not line:
+            raise _Diagnostic(_NO_ACK)
+        if not line.strip():
+            continue
+        row = _decode(line)
+        if _startup_notice(row):
+            continue
+        reply = row.get("response")
+        if (row.get("type") != "control_response" or not isinstance(reply, dict)
+                or reply.get("subtype") != "success" or reply.get("request_id") != _INIT["request_id"]):
+            raise _Diagnostic(_NO_ACK)
+        break
+    else:
+        raise _Diagnostic(_NO_ACK)
+    if stop is not None and stop.is_set():
+        return
     content = prompt
     if images:
         content = [{"type": "text", "text": prompt}] if prompt else []
@@ -315,7 +377,7 @@ class _Host:
             self.emit("image", dict(id=uid + ":image", path=str((self.cwd / path).resolve()), title=Path(path).name))
 
 
-def _stream(lines, expected, emit, stop, host=None):
+def _stream(lines, expected, emit, stop, host=None, *, initialized=None):
     confirmed = answer = None
     tools = set()
     allowed = host.allowed if host else _TOOLS
@@ -332,16 +394,20 @@ def _stream(lines, expected, emit, stop, host=None):
         if host and complete:
             host.tool(block)
 
-    for line in lines:
+    for index, line in enumerate(lines):
         if stop.is_set():
             return None
+        if not confirmed and index >= _MAX_STARTUP_ROWS:
+            raise _Diagnostic(_NO_INIT)
         if not line.strip():
             continue
-        try:
-            row = json.loads(line)
-        except ValueError:
-            raise _Diagnostic("Trình khởi chạy Claude Code trả về dữ liệu ngoài định dạng JSON.") from None
+        row = _decode(line)
         kind, subtype = row.get("type"), row.get("subtype")
+        if not confirmed:
+            if _startup_notice(row):
+                continue
+            if kind != "system" or subtype != "init":
+                raise _Diagnostic(_NO_INIT)
         uid = row.get("session_id")
         if row.get("error") in ("authentication_failed", "authentication_error"):
             raise _Diagnostic("Claude Code chưa xác thực được tài khoản trên máy nguồn.")
@@ -366,10 +432,10 @@ def _stream(lines, expected, emit, stop, host=None):
             if not isinstance(row.get("tools"), list) or not set(row["tools"]) <= set(allowed):
                 raise _Diagnostic(_TOOLS_ERROR)
             confirmed = uid
+            if initialized is not None:
+                initialized.set()
             emit("session", uid)
             continue
-        if not confirmed:
-            raise _Diagnostic(_NO_INIT)
         if uid and uid != confirmed:
             raise _Diagnostic(_BAD_ID)
         if kind == "control_request":
@@ -476,6 +542,7 @@ def run(executable: str, cwd: Path, home: Path, session_id: str | None, prompt: 
     if session_id is not None:
         command.extend(["--resume", session_id])
     finished = threading.Event()
+    initialized, timed_out = threading.Event(), threading.Event()
     try:
         with subprocess.Popen(command, cwd=cwd, env=env, shell=False, stdin=subprocess.PIPE,
                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
@@ -484,7 +551,12 @@ def run(executable: str, cwd: Path, home: Path, session_id: str | None, prompt: 
             try:
                 with _tree(process) as kill:
                     def watch():
+                        deadline = time.monotonic() + _STARTUP_SECONDS
                         while not finished.wait(0.1):
+                            if not initialized.is_set() and time.monotonic() >= deadline:
+                                timed_out.set()
+                                kill()
+                                return
                             if stop.is_set():
                                 kill()
                                 return
@@ -495,12 +567,12 @@ def run(executable: str, cwd: Path, home: Path, session_id: str | None, prompt: 
                         host = (_Host(process.stdin, cwd, mode, allowed, emit, stop)
                                 if options is not None else None)
                         if mode != "read" or encoded:
-                            _initialize(process, session_id, prompt, encoded)
+                            _initialize(process, session_id, prompt, encoded, stop)
                         else:
                             process.stdin.write(prompt)
                         if mode == "read":
                             process.stdin.close()
-                        answer = _stream(process.stdout, session_id, emit, stop, host)
+                        answer = _stream(process.stdout, session_id, emit, stop, host, initialized=initialized)
                         if process.wait(timeout=10) != 0:
                             raise ValueError()
                     finally:
@@ -511,9 +583,8 @@ def run(executable: str, cwd: Path, home: Path, session_id: str | None, prompt: 
                     process.kill()
         if not stop.is_set() and answer:
             emit("answer", answer)
-    except _Diagnostic as error:
+    except Exception as error:
         if not stop.is_set():
-            raise RuntimeError(str(error)) from None
-    except Exception:
-        if not stop.is_set():
-            raise RuntimeError(_FAILED) from None
+            if timed_out.is_set():
+                raise RuntimeError("Claude Code mất quá lâu để xác nhận phiên. Kiểm tra lịch sử trước khi gửi lại.") from None
+            raise RuntimeError(str(error) if isinstance(error, _Diagnostic) else _FAILED) from None
