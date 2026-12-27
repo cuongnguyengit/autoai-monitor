@@ -29,6 +29,8 @@ def main():
         description="Xem token, thời gian và bản đồ phiên Codex, Claude Code của thư mục hiện tại.",
         epilog="Chỉ nghe trên 127.0.0.1. Nhấn Ctrl+C để dừng.")
     parser.add_argument("--version", action="version", version=f"AutoAI Monitor {__version__}")
+    parser.add_argument("--default-permission", choices=("read", "full"),
+                        help="Lưu quyền mặc định cho Chat của dự án này. full cho phép chạy lệnh và sửa tệp không cần OTP.")
     parser.add_argument("--chat", action="store_true", help="Bật Chat với các CLI đã cài trên máy.")
     parser.add_argument("--setup", action="store_true",
                         help="Cài bộ đọc tệp và Open Artifacts, thêm skill và MCP cho Codex và Claude trong dự án.")
@@ -57,6 +59,18 @@ def main():
         root = (args.root or Path.cwd()).expanduser().resolve()
         if not root.is_dir():
             parser.error(f"Không tìm thấy thư mục project: {root}")
+        if args.default_permission is not None:
+            from sessionmap.chat_policy import set_default
+            if args.check or args.setup_otp:
+                parser.error("Đặt quyền mặc định riêng hoặc cùng --chat.")
+            try:
+                set_default(root, args.default_permission)
+            except (OSError, ValueError) as error:
+                parser.error(str(error))
+            print("Đã lưu quyền mặc định cho dự án", root)
+            if not args.chat:
+                print("Khởi động lại Chat để áp dụng.")
+                return
         if args.setup_otp:
             from sessionmap.enrollment import setup_otp
             setup_otp(root)
@@ -76,14 +90,17 @@ def main():
             from sessionmap.readers import enable
             enable()
         store = Store(root, args.codex_home.expanduser().resolve(), args.claude_home.expanduser().resolve())
-        info = store.overview()
+        info = store.overview(background=not args.check)
         if args.check:
             return print_stats(store, info)
         print("Workspace:", root)
         hub = None
         if args.chat:
             from sessionmap.chat import Chat
-            hub = Chat(store, account_launcher=args.claude_terminal)
+            from sessionmap.chat_policy import full_default
+            hub = Chat(store, account_launcher=args.claude_terminal, full_access_default=full_default(root))
+            if hub.full_access_default:
+                print("Chat · Toàn quyền mặc định. Mọi phiên có thể chạy lệnh và thay đổi tệp ngoài dự án mà không cần OTP.")
             print("Chat ·", ", ".join(key for key, path in hub.programs.items() if path) or "Chưa tìm thấy CLI")
         try:
             from sessionmap.enrollment import setup_launcher

@@ -83,6 +83,10 @@ class _Failure(RuntimeError):
     """Only fixed, safe messages may be passed to the UI."""
 
 
+class WriterBusy(_Failure):
+    """The source is busy and no prompt has been sent. A user can opt into a fork."""
+
+
 class _Stopped(Exception):
     pass
 
@@ -91,18 +95,20 @@ def _same(path, expected):
     return bool(path) and Path(path).resolve() == expected
 
 
-def _thread(result, uid, cwd, *, private=False):
+def _thread(result, uid, cwd, *, private=False, fork=False, fork_source=False):
     thread = result["thread"]
     if (not _same(thread["cwd"], cwd) or thread.get("ephemeral") is not private
-            or (not private and uid is not None and thread["id"] != uid)
-            or (private and (thread["id"] == uid or thread.get("forkedFromId") != uid
-                             or thread.get("parentThreadId") or thread.get("path")))
+            or (not private and not fork and uid is not None and thread["id"] != uid)
+            or ((private or fork) and (thread["id"] == uid or thread.get("forkedFromId") != uid
+                                        or thread.get("parentThreadId")))
+            or (private and thread.get("path"))
             or str(UUID(thread["id"])) != thread["id"]):
         raise _Failure("Phiên Codex không khớp thư mục hoặc mã phiên đã chọn.")
     status = thread["status"]["type"]
     if status == "active":
-        raise _Failure(_BUSY)
-    if status != "idle" and (private or status != "notLoaded"):
+        if not fork_source:
+            raise _Failure(_BUSY)
+    elif status != "idle" and (private or fork or status != "notLoaded"):
         raise _Failure(_FAILED)
     return thread["id"]
 
@@ -466,15 +472,17 @@ class _Client:
         if effort:
             self.selection["effort"] = effort
 
-    def connect(self, uid):
+    def connect(self, uid, *, persistent_full=False, fork_from_locked=False):
         cwd = self.cwd
         edit = self.mode == "edit"
-        private = self.mode == "full"
+        full = self.mode == "full"
+        private = full and not persistent_full
         if self.mode in ("ask", "edit") and _WINDOWS and self.call("windowsSandbox/readiness", None).get("status") != "ready":
             raise _Failure(_NOT_READY)
         if uid is not None:
-            _thread(self.call("thread/read", {"threadId": uid, "includeTurns": False}), uid, cwd)
-        if private:
+            _thread(self.call("thread/read", {"threadId": uid, "includeTurns": False}), uid, cwd,
+                    fork_source=fork_from_locked)
+        if full:
             # The native list includes built-ins and resolves managed requirements
             # for this project. Missing or unapproved profiles are never retried.
             profiles = self.call("permissionProfile/list", {"cwd": str(cwd)})["data"]
@@ -485,7 +493,7 @@ class _Client:
                        config=_options(config, self.mode, artifact=self.artifact))
         if self.artifact:
             options["config"]["mcp_servers"][_ARTIFACT_SERVER] = _artifact_server(cwd)
-        if private:
+        if full:
             options["sandbox"] = "danger-full-access"
         self.select(config)
         if "model" in self.selection:
@@ -498,16 +506,16 @@ class _Client:
             options["developerInstructions"] = (
                 "Use apply_patch only for changes within the current workspace. Each patch requires user approval. "
                 "Shell commands and network access are unavailable.")
-        # A turn's sandbox also applies to subsequent turns. Never elevate a
-        # persistent thread or rely on a cleanup RPC to restore its settings.
+        # One-off OTP access stays on a temporary fork. Only explicit host policy
+        # can enable full access on the actual persistent conversation.
         if uid is None:
             result = self.call("thread/start", dict(options, ephemeral=private))
-        elif private:
-            result = self.call("thread/fork", dict(options, threadId=uid, ephemeral=True, excludeTurns=True))
+        elif private or fork_from_locked:
+            result = self.call("thread/fork", dict(options, threadId=uid, ephemeral=private, excludeTurns=True))
         else:
             result = self.call("thread/resume", dict(options, threadId=uid, excludeTurns=True))
         sandbox = result["sandbox"]
-        if private:
+        if full:
             self.policy = {"type": "dangerFullAccess"}
             if sandbox != self.policy:
                 raise _Failure(_UNSAFE)
@@ -522,12 +530,12 @@ class _Client:
             raise _Failure(_UNSAFE)
         if self.options.get("model") and result.get("model") != self.options["model"]:
             raise _Failure(_MODEL)
-        self.uid = _thread(result, uid, cwd, private=private)
+        self.uid = _thread(result, uid, cwd, private=private, fork=fork_from_locked)
         if self.artifact or self.comment_only:
             _check_artifact_tools(self.call("mcpServerStatus/list", {
                 "threadId": self.uid, "detail": "toolsAndAuthOnly", "limit": 100}), none=self.comment_only)
         if not private:
-            self.emit("session", self.uid)
+            self.emit("fork" if fork_from_locked else "session", self.uid)
 
     def chat(self, prompt, images):
         if self.stop.is_set():
@@ -690,7 +698,7 @@ def catalog(executable, cwd, home):
 
 def run(executable: str, cwd: Path, home: Path, session_id: str | None,
         prompt: str, emit, stop: threading.Event, *, options=None, grant=None, artifact=False,
-        comment_only=False, images: tuple[bytes, ...] = ()) -> None:
+        comment_only=False, persistent_full=False, fork_from_locked=False, images: tuple[bytes, ...] = ()) -> None:
     """One isolated stdio client. Raster input never requires file tools or extra permissions."""
     if stop.is_set():
         return
@@ -700,11 +708,25 @@ def run(executable: str, cwd: Path, home: Path, session_id: str | None,
             raise _Failure(_UNSAFE)
     if comment_only and images:
         raise _Failure(_UNSAFE)
+    # Never read this host-only decision from browser-supplied turn options.
+    if type(persistent_full) is not bool or (persistent_full and (
+            not isinstance(options, dict) or options.get("permission") != "full")):
+        raise _Failure(_UNSAFE)
+    if type(fork_from_locked) is not bool or (fork_from_locked and (not persistent_full or not session_id)):
+        raise _Failure(_UNSAFE)
     encoded = encode_images(images)
     try:
         with _server(executable, cwd, home, emit, stop, options, grant=grant, session_id=session_id,
                      artifact=artifact, comment_only=comment_only) as client:
-            client.connect(session_id)
+            try:
+                client.connect(session_id, persistent_full=persistent_full, fork_from_locked=fork_from_locked)
+            except _Failure as error:
+                # Once turn/start is sent, the original may have accepted the
+                # message. Only offer a fork for a failed initial connection.
+                if persistent_full and session_id and not fork_from_locked and str(error) == _BUSY:
+                    raise WriterBusy("Codex đang giữ quyền ghi phiên này ở ứng dụng khác. "
+                                     "Đóng phiên ở đó hoặc tiếp tục ở nhánh mới. Chưa gửi tin nhắn.") from None
+                raise
             client.chat(prompt, encoded)
     except _Stopped:
         return

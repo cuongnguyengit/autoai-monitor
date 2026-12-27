@@ -10,6 +10,9 @@ import time
 from pathlib import Path
 from . import chat_events, artifact_setup
 from . import chat_uploads
+from .chat_policy import workspace_grant
+from .session_activity import session_busy
+from .codex_chat import WriterBusy
 from .full_access import FolderWindows, OtpError, OtpGate, UnlockWindows, otp_supported
 
 from .conversation import history, _display
@@ -61,10 +64,12 @@ def _id(value):
 
 
 class Chat:
-    def __init__(self, store, *, account_launcher=False, runner=_run, catalog=_catalog, gate=None):
+    def __init__(self, store, *, account_launcher=False, runner=_run, catalog=_catalog, gate=None, full_access_default=False):
         if store.include_all:
             raise ValueError("Chỉ bật chat trong một project.")
         self.store, self.runner = store, runner
+        # Set by the source launcher. No browser or relay request can enable this.
+        self.full_access_default = full_access_default is True
         self.gate = gate if gate is not None else (OtpGate(store.root) if otp_supported() and runner is _run else None)
         self.unlocks = UnlockWindows(store.root)
         self.folders = FolderWindows(store.root)
@@ -74,6 +79,7 @@ class Chat:
         # Pin its destination at startup, keeping the CLI config home separate.
         self.claude_projects = store.projects.resolve()
         self.lock = threading.RLock()
+        self.history_reads = {}
         self.jobs = {}
         self.seen = {}
         self.catalog = catalog
@@ -149,12 +155,13 @@ class Chat:
         return path.resolve().is_relative_to(self.homes[provider].resolve())
 
     def _source(self, uid, *, sending=False, strict_cwd=False):
-        source = self.store.chat_sources.get(uid)
-        # Poll a known transcript cheaply. Always rediscover parts, moves and
-        # new rollouts before sending into a stored thread.
-        if sending or not source or not self._unchanged(source[2]):
-            self.store.refresh()
+        if hasattr(self.store, "chat_source"):
+            source = self.store.chat_source(uid, sending=sending)
+        else:
             source = self.store.chat_sources.get(uid)
+            if sending or not source or not self._unchanged(source[2]):
+                self.store.refresh()
+                source = self.store.chat_sources.get(uid)
         if not source:
             raise ChatError("Không có hội thoại gốc trong project trên máy nguồn.")
         paths, cwd, version, provider, status = source
@@ -167,8 +174,8 @@ class Chat:
             raise ChatError("Không tìm thấy lịch sử phiên trong thư mục đã cấu hình trên máy nguồn.")
         revision = hashlib.sha256(repr(version).encode()).hexdigest()[:24]
         reason = ""
-        if status == "open":
-            reason = "Phiên chưa kết thúc ở ứng dụng khác. Chờ lượt đó hoàn tất trước khi gửi."
+        if status == "open" and session_busy(provider, uid, version, self.homes[provider]):
+            reason = "Phiên vừa có hoạt động hoặc CLI vẫn đang xử lý. Monitor sẽ tự kiểm tra lại."
         elif provider == "codex" and any(p.is_relative_to(self.homes[provider] / "archived_sessions") for p in paths):
             reason = "Phiên đã lưu trữ. Hãy mở lại trong Codex trước khi gửi."
         elif not self.programs[provider]:
@@ -178,6 +185,10 @@ class Chat:
     @staticmethod
     def _view(job, updates=None):
         result = {k: job[k] for k in ("requestId", "provider", "session", "state", "tool", "error")}
+        if job.get("canFork"):
+            result["canFork"] = True
+        if job.get("forkedFrom"):
+            result["forkedFrom"] = job["forkedFrom"]
         result["text"] = _display(job["text"])
         result["prompt"] = _display(job["prompt"])
         if job.get("uploads"):
@@ -251,6 +262,65 @@ class Chat:
             return {"job": self._view(previous)}
         raise ChatError("Tin nhắn đã gửi. Mở lại phiên để kiểm tra.")
 
+    def _history_page(self, uid, before, revision):
+        provider, paths, cwd, rev, reason = self._source(uid)
+        data = {"session": uid, "provider": provider, "revision": rev, "reason": reason,
+                "filePreview": True, "uploads": True, "controls": True, "fullAccessDefault": self.full_access_default,
+                "artifacts": cwd == self.store.root.resolve() and artifact_setup.installed(cwd)}
+        if before or revision != rev:
+            data.update(history(provider, list(paths), before=before, limit=36))
+        return data
+
+    def _load_history(self, key):
+        # The phone relay is serial. Never hold it open for a cold multi-GB scan.
+        # Coalesce retries and discard an abandoned page shortly after completion.
+        def read():
+            try:
+                result = self._history_page(*key)
+            except ChatError as exc:
+                result = {"error": str(exc)}
+            except Exception:
+                result = {"error": "Chưa đọc được lịch sử. Thử tải lại phiên."}
+            with self.lock:
+                if self.history_reads.get(key) is entry:
+                    entry["page"] = result
+                    if entry.get("waiting"):
+                        timer = entry["timer"] = threading.Timer(15, expire)
+                        timer.daemon = True
+                        timer.start()
+                    done.set()
+
+        def expire():
+            with self.lock:
+                if self.history_reads.get(key) is entry:
+                    self.history_reads.pop(key)
+
+        with self.lock:
+            entry = self.history_reads.get(key)
+            if entry is None:
+                if len(self.history_reads) >= 2:
+                    # A completed, unclaimed page must not block another session.
+                    finished = next((k for k, v in self.history_reads.items() if v["done"].is_set()), None)
+                    if finished is None:
+                        return None
+                    self.history_reads.pop(finished)
+                done = threading.Event()
+                entry = self.history_reads[key] = {"done": done}
+                threading.Thread(target=read, name="monitor-history", daemon=True).start()
+            else:
+                done = entry["done"]
+        if not done.wait(.35):
+            with self.lock:
+                if not done.is_set():
+                    entry["waiting"] = True
+                    return None
+        with self.lock:
+            if self.history_reads.get(key) is entry:
+                self.history_reads.pop(key)
+                if "timer" in entry:
+                    entry["timer"].cancel()
+        return entry["page"].copy()
+
     def dispatch(self, req):
         try:
             if not isinstance(req, dict):
@@ -279,6 +349,8 @@ class Chat:
             if action == "otpStatus":
                 configured = bool(self.gate and self.gate.configured())
                 status = {"available": self.gate is not None, "configured": configured}
+                if self.full_access_default:
+                    status["fullAccessDefault"] = True
                 if "_unlockOrigin" in req:
                     status.update(self.unlocks.status(req) if configured else {"unlockSeconds": 0})
                 return status
@@ -291,7 +363,7 @@ class Chat:
                 self.folders.revoke(req.get("_unlockOrigin"), req.get("_unlockFolderCookie"))
                 return {"folderSeconds": 0}
             if action == "info":
-                return {"filePreview": True, "uploads": True, "controls": True,
+                return {"filePreview": True, "uploads": True, "controls": True, "fullAccessDefault": self.full_access_default,
                         "artifacts": artifact_setup.installed(self.store.root),
                         "providers": [k for k, path in self.programs.items() if path],
                         "running": [{k:j[k] for k in ("requestId", "session", "provider")}
@@ -393,18 +465,17 @@ class Chat:
             before = req.get("before")
             if before is not None and (type(before) is not int or before <= 0):
                 raise ChatError("Trang hội thoại không hợp lệ.")
-            provider, paths, cwd, rev, reason = self._source(uid)
+            rev = req.get("revision")
+            key = (uid, before, rev if isinstance(rev, str) and len(rev) == 24 else None)
+            data = self._load_history(key) if req.get("asyncHistory") is True else self._history_page(*key)
+            if data is None:
+                return {"historyLoading": True}
+            if "error" in data:
+                return data
             with self.lock:
                 job = self._active(uid)
-                current = self._view(job) if job else None
-            data = {"session": uid, "provider": provider, "revision": rev, "reason": reason, "job": current,
-                    "filePreview": True, "uploads": True, "controls": True,
-                    "artifacts": cwd == self.store.root.resolve() and artifact_setup.installed(cwd)}
-            if not before and req.get("revision") == rev:
-                return data
-            data.update(history(provider, list(paths), before=before, limit=36))
-            if not before:
-                with self.lock:
+                data["job"] = self._view(job) if job else None
+                if not before and "messages" in data:
                     last = next((j for j in reversed(self.jobs.values()) if j["session"] == uid and j["finished"]
                                  and j["events"]), None)
                     if last:
@@ -413,6 +484,8 @@ class Chat:
             return data
         if action != "send":
             raise ChatError("Thao tác không được hỗ trợ.")
+        if {"fullAccessDefault", "full_access_default", "persistent_full", "fork_from_locked"}.intersection(req):
+            raise ChatError("Chỉ máy nguồn được đặt chính sách quyền của Chat.")
         rid = _id(req.get("requestId"))
         prompt, uid, provider = req.get("text"), req.get("id"), req.get("provider")
         if req.get("uploads") and (prompt is None or isinstance(prompt, str) and not prompt.strip()):
@@ -424,7 +497,9 @@ class Chat:
             if previous := self._previous_send(rid, req):
                 return previous
         if uid is not None:
-            actual, _, cwd, rev, reason = self._source(_id(uid), sending=True)
+            raw_options = req.get("options")
+            strict = self.full_access_default and isinstance(raw_options, dict) and raw_options.get("permission") == "full"
+            actual, _, cwd, rev, reason = self._source(_id(uid), sending=True, strict_cwd=strict)
             if actual != provider or req.get("revision") != rev:
                 raise ChatError("Hội thoại đã thay đổi. Tải lại tin nhắn trước khi gửi.")
             if reason:
@@ -459,13 +534,27 @@ class Chat:
                 raise ChatError("Phiên đang trả lời. Hãy đợi hoặc dừng lượt đang chạy.")
             if sum(not j["finished"] for j in self.jobs.values()) >= 3:
                 raise ChatError("Đang có ba lượt chạy. Hãy đợi một lượt hoàn tất.")
-            grant, unlock = None, {}
+            grant, unlock, original = None, {}, None
+            if "forkFromLocked" in req or "forkRequestId" in req:
+                original = self.jobs.get(_id(req.get("forkRequestId")))
+                if (not self.full_access_default or req.get("forkFromLocked") is not True
+                        or provider != "codex" or not uid or options["permission"] != "full"
+                        or not original or not original.get("canFork") or original["state"] != "error"
+                        or original["session"] != uid or original["provider"] != provider
+                        or original["options"] != options or original["prompt"] != prompt.strip()
+                        or original["revision"] != rev):
+                    raise ChatError("Không thể tạo nhánh từ lượt này. Hãy mở lại phiên và kiểm tra lịch sử.")
             incoming = self.uploads.claim(req, rid)
             try:
                 if options["permission"] == "full":
-                    if not self.gate:
-                        raise ChatError("Máy nguồn chưa hỗ trợ xác nhận OTP.")
-                    grant, unlock = self.unlocks.authorize(self.gate, req, provider, cwd, uid)
+                    if self.full_access_default:
+                        if {"otp", "unlockHours", "useUnlock"}.intersection(req):
+                            raise ChatError("Chính sách Chat đã thay đổi. Tải lại giao diện trước khi gửi.")
+                        grant = workspace_grant(self.store.root, provider, cwd, uid)
+                    else:
+                        if not self.gate:
+                            raise ChatError("Máy nguồn chưa hỗ trợ xác nhận OTP.")
+                        grant, unlock = self.unlocks.authorize(self.gate, req, provider, cwd, uid)
                 elif {"otp", "unlockHours", "useUnlock"}.intersection(req):
                     raise ChatError("OTP chỉ dùng cho một lượt toàn quyền.")
             except Exception:
@@ -476,12 +565,18 @@ class Chat:
                        options=options, explicit="options" in req, request=None, reply=None, wake=None,
                        events={}, images={}, updates=0, parent=parent,
                        state="running", stop=threading.Event(), finished=0, tool="Đang kết nối", error="")
+            job["revision"] = req.get("revision")
+            job["forkPending"] = original is not None
+            if original:
+                original["canFork"] = False
             self.jobs[rid], self.seen[rid] = job, now
             try:
                 threading.Thread(target=self._work, args=(job, cwd, incoming.context + attachment, grant,
                                                           incoming.images), daemon=True).start()
             except RuntimeError:
                 self.jobs.pop(rid, None)
+                if original:
+                    original["canFork"] = True
                 self.uploads.finish(rid, False)
                 if unlock:
                     self.unlocks.revoke(req["_unlockOrigin"], unlock["_unlockCookie"])
@@ -496,8 +591,14 @@ class Chat:
             if kind == "request":
                 return self._request(job, text)
             with self.lock:
-                if kind == "session":
-                    if not re.fullmatch(UUID, text) or job["session"] not in (None, text):
+                if kind == "fork":
+                    if (not job.get("forkPending") or provider != "codex" or not job["session"]
+                            or not re.fullmatch(UUID, text) or text == job["session"] or self._active(text)):
+                        raise RuntimeError("Không xác nhận được nhánh Codex mới.")
+                    job["forkedFrom"], job["session"] = job["session"], text
+                    job["forkPending"] = False
+                elif kind == "session":
+                    if job.get("forkPending") or not re.fullmatch(UUID, text) or job["session"] not in (None, text):
                         raise RuntimeError("CLI đã trả về một phiên khác. Đã dừng.")
                     job["session"] = text
                 elif kind == "tool":
@@ -535,6 +636,10 @@ class Chat:
                 kwargs["images"] = pictures
             if grant is not None:
                 kwargs["grant"] = grant
+                if provider == "codex" and self.full_access_default:
+                    kwargs["persistent_full"] = True
+                    if job.get("forkPending"):
+                        kwargs["fork_from_locked"] = True
             if _ARTIFACT_REQUEST.match(prompt):
                 # Only a literal user command enables the project integration.
                 # Never read a guide from the untrusted working directory.
@@ -547,9 +652,15 @@ class Chat:
                 prompt += "\n\n<autoai_read_only_files>\n" + attachment + "\n</autoai_read_only_files>"
             self.runner(provider, self.programs[provider], cwd, self.homes[provider], job["session"],
                         prompt, emit, stop, **kwargs)
-            ephemeral = provider == "codex" and job["options"]["permission"] == "full"
+            ephemeral = provider == "codex" and job["options"]["permission"] == "full" and not self.full_access_default
             if (not job["session"] and not ephemeral) or not job["text"].strip():
                 error = "CLI chưa trả về câu trả lời. Hãy kiểm tra đăng nhập trên máy nguồn."
+        except WriterBusy as exc:
+            error = _display(str(exc))[:350]
+            with self.lock:
+                job["canFork"] = bool(self.full_access_default and provider == "codex" and job["session"]
+                                      and job["options"]["permission"] == "full" and not job.get("forkPending")
+                                      and not job.get("forkedFrom") and not job["text"] and not stop.is_set())
         except RuntimeError as exc:
             error = _display(str(exc))[:350]
         except Exception:
@@ -564,6 +675,12 @@ class Chat:
     def close(self):
         self.uploads.close()
         with self.lock:
+            self.history_reads.clear()
+        with self.lock:
+            for read in self.history_reads.values():
+                if "timer" in read:
+                    read["timer"].cancel()
+            self.history_reads.clear()
             self.unlocks.clear()
             self.folders.clear()
             for job in self.jobs.values():

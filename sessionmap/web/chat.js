@@ -536,6 +536,27 @@
       throw new Error("Mất kết nối với máy chạy CLI. Hãy kiểm tra mạng và máy nguồn.");
     }finally{clearTimeout(timeout)}
   }
+  const forkChat=make("button","","Tiếp tục ở nhánh mới");
+  forkChat.id="forkChat";forkChat.type="button";forkChat.hidden=true;
+  $("reloadChat").before(forkChat);
+  // Only let a deliberate click retry the exact, unsent draft in its own session.
+  function forkDraft(s){
+    return JSON.stringify([box.value,s.files,s.uploads.map(file=>file.id),controls.selection(s)]);
+  }
+  function canFork(s){
+    const offer=s?.forkOffer;
+    return !!offer&&s.fullAccessDefault&&s.engine==="codex"&&s.id===offer.id&&
+      controls.selection(s).permission==="full"&&forkDraft(s)===offer.draft;
+  }
+  function syncFork(s){
+    if(s!==current)return;
+    if(s?.forkOffer&&!canFork(s))s.forkOffer=null;
+    forkChat.hidden=!s?.forkOffer||$("chatRestored").hidden||!!s.rid||!!s.pending;
+    forkChat.disabled=action.disabled||!s?.ready||!!s?.reason||!!s?.queued;
+  }
+  forkChat.onclick=()=>{
+    if(!forkChat.hidden&&!forkChat.disabled&&canFork(current))send(null,current.forkOffer);
+  };
   function warn(text,retry=true){
     const restored=!!text&&current?.restoredError===text;
     $("chatWarning").textContent=text||"";
@@ -543,11 +564,12 @@
     $("chatRestored").hidden=!restored;
     $("reloadChat").textContent=restored?"Đóng":"Tải lại";
     $("reloadChat").hidden=!retry;
+    syncFork(current);
   }
   const mobile=matchMedia("(max-width:820px), (pointer:coarse) and (max-width:1024px) and (max-height:530px)");
   const fine=matchMedia("(pointer:fine)");
   const controls=window.chatControls, outputs=window.chatOutputs;
-  controls.init({api,warn,schedule});
+  controls.init({api,warn,schedule,changed:syncFork});
   outputs.init({api,warn,open,session:()=>current});
   function decision(s,req){
     s.request=req;
@@ -734,7 +756,7 @@
     $("artPermissionHint").hidden=!s.ready||!window.monitorArtifacts?.available()||!/^[/\$]artifact(?:\s|$)/i.test(box.value.trimStart());
     $("chatStart").hidden=!!s.id||busy||!s.ready||!$("chatTemporary").hidden;
     $("olderChat").hidden=!s.before;
-    $("olderChat").disabled=s.loading;
+    $("olderChat").disabled=s.loading||!!s.historyRequest;
     box.disabled=locked;
     box.placeholder=s.reason?"Chỉ xem hội thoại":busy?"Soạn tin tiếp theo…":"Hỏi "+(s.engine?brand(s.engine):"Agent")+"…  @ file, / lệnh";
     $("attachCode").disabled=locked;
@@ -744,6 +766,7 @@
     $("stopChat").disabled=s.stopping;
     const stopping=busy&&!hasText;
     action.disabled=stopping?s.stopping:locked||!s.engine||!hasText||!!blocked||s.stopping||!!s.queued;
+    syncFork(s);
     action.classList.toggle("stop",stopping);
     action.innerHTML=icon(stopping?"stop":busy?"queue":"send",19);
     action.title=stopping?"Dừng trả lời":blocked?"Tệp chưa sẵn sàng":busy?"Gửi sau khi Agent trả lời":"Gửi tin nhắn";
@@ -762,7 +785,7 @@
     if(document.hidden)return;
     if(s.responding||s.confirming)return;
     if(s.rid)timer=setTimeout(()=>poll(s),remote?1050:550);
-    else if(s.id)timer=setTimeout(()=>load(s),5000);
+    else if(s.id&&!s.pending)timer=setTimeout(()=>load(s),s.historyRequest?1000:5000);
   }
   function renderHistory(s,data,before){
     const oldHeight=log.scrollHeight, atEnd=atBottom()||!s.rev;
@@ -784,17 +807,30 @@
     s.hadHistory=true;
   }
   async function load(s,before=null){
-    if(s!==current||s.loading||s.pending||s.rid||s.confirming)return;
+    if(s!==current||s.loading||s.pending||s.rid||s.confirming||document.hidden&&s.historyRequest)return;
+    clearTimeout(timer);
+    const seq=s.seq,request=s.historyRequest||(s.id
+      ?{action:"history",id:s.id,before,revision:s.rev,asyncHistory:true}:{action:"info"});
+    before=request.before??null;
     s.loading=true;
     paint(s);
     try{
-      const data=await api(s.id?{action:"history",id:s.id,before,revision:s.rev}:{action:"info"});
-      if(s!==current||s.pending||s.rid)return;
+      const data=await api(request);
+      if(s!==current||s.pending||s.rid||seq!==s.seq)return;
+      // Repeat the exact cursor and revision on the shared timer. A pending
+      // result has no metadata and must not reset an open, editable chat.
+      if(request.action==="history"&&data.historyLoading===true){
+        s.historyRequest=request;
+        if(!s.ready&&!s.hadFocus)$("chatState").textContent="Đang đọc lịch sử…";
+        return;
+      }
+      s.historyRequest=null;
       s.preview=!!data.filePreview;
       s.canUpload=data.uploads===true;
       s.artifactWorkspace=data.artifacts===true;
       window.monitorArtifacts?.syncChat(s.artifactWorkspace);
       s.capable=!!data.controls;
+      s.fullAccessDefault=s.capable&&data.fullAccessDefault===true;
       if(!before&&data.recent&&!data.job)outputs.render(data.recent);
       if(!s.id){
         s.providers=data.providers;
@@ -838,7 +874,9 @@
         }else pauseQueue(s);
       }
     }catch(e){
-      if(s===current){s.ready=false;pauseQueue(s);warn(s.warning||e.message);$("chatState").textContent=""}
+      if(s===current&&seq===s.seq){
+        s.historyRequest=null;s.ready=false;pauseQueue(s);warn(s.warning||e.message);$("chatState").textContent="";
+      }
     }finally{
       s.loading=false;
       if(s===current){paint(s);if(!s.pending)schedule(s)}
@@ -896,7 +934,12 @@
     if(job.events){s.updates=job.updates;outputs.render(job)}
     decision(s,job.request||null);
     if(job.session){
-      if(!s.id)s.title=job.prompt.split("\n")[0].slice(0,90);
+      if(job.forkedFrom&&s.id===job.forkedFrom&&job.session!==s.id){
+        s.forkedFrom=s.id;s.meta=s.trace=s.before=s.rev=null;
+        s.title="Nhánh mới · "+job.prompt.split("\n")[0].slice(0,80);
+        ++s.traceTicket;
+        closeSource();find(false);
+      }else if(!s.id)s.title=job.prompt.split("\n")[0].slice(0,90);
       s.id=job.session;
     }
     if(s.last!==job.text){
@@ -919,13 +962,14 @@
     }else{
       sentFiles.delete(job.requestId);
       s.rid=null;s.rev=null;s.last=null;s.runningOptions=null;
-      if(job.provider==="codex"&&job.options?.permission==="full"&&job.text){
+      if(job.provider==="codex"&&job.options?.permission==="full"&&!s.fullAccessDefault&&job.text){
         const tmp=$("chatTemporary");
         tmp.hidden=false;
         tmp.append(make("div","temporaryLabel","Codex · Nhánh tạm · Không lưu vào phiên gốc"),...live.children);
       }
       s.warning=job.error||"";
-      s.end=job.state==="stopped"?"Đã dừng lượt trả lời.":"";
+      s.end=job.state==="stopped"?"Đã dừng lượt trả lời.":
+        job.state==="done"&&job.forkedFrom&&job.session!==job.forkedFrom?"Đã chuyển sang nhánh mới.":"";
       if(job.state==="done"&&s.queued&&!s.queued.paused)s.completed=job;
       else pauseQueue(s);
       if(job.state==="error"||job.state==="stopped"&&(s.startedNew||s.sent?.uploads?.length)){
@@ -933,6 +977,11 @@
         if(!box.value&&!s.files.length&&!s.uploads.length){
           restore(s,s.sent||{text:job.prompt});
           s.restoredError=s.warning;
+          if(job.canFork===true&&job.state==="error"&&job.session&&job.session===s.id&&
+              job.provider==="codex"&&s.fullAccessDefault&&job.options?.permission==="full"&&
+              s.sent&&s.sent.requestId===job.requestId&&!s.sent.fork){
+            s.forkOffer={id:s.id,requestId:job.requestId,draft:forkDraft(s)};
+          }
         }else if(s.sent?.uploads?.length&&!s.queued){
           s.queued=s.sent;pauseQueue(s);
         }else discard(s.sent);
@@ -946,10 +995,11 @@
     }
     if(atEnd)jump();
   }
-  async function send(queued=null){
+  async function send(queued=null,fork=null){
     const s=current;
     if(!s||s.pending||s.confirming||(!queued&&action.disabled))return;
-    if(!queued&&menu&&menu.rows.length){choose();return}
+    if(fork&&(fork!==s.forkOffer||!canFork(s)||queued||s.rid||s.queued||s.reason))return;
+    if(!fork&&!queued&&menu&&menu.rows.length){choose();return}
     const input=queued||{text:box.value.trim(),files:s.files.slice(),uploads:s.uploads.slice(),options:{...controls.selection(s)}};
     if(input.uploads.length){
       if(!s.canUpload||!attachments.valid(input.uploads)){
@@ -986,6 +1036,8 @@
       s.runningOptions=input.options;
     }
     const rid=crypto.randomUUID();
+    ++s.seq;s.historyRequest=null;
+    input.requestId=rid;input.fork=!!fork;s.forkOffer=null;
     if(!s.id&&s.draftProject&&s.draftProject!=="all"){
       pendingProjects.set(rid,s.draftProject);
       if(pendingProjects.size>24)pendingProjects.delete(pendingProjects.keys().next().value);
@@ -998,6 +1050,7 @@
     try{
       const {job}=await api({action:"send",id:s.id,provider:s.engine,requestId:rid,
         text:input.text,revision:s.rev,files:input.files,options:input.options,
+        ...(fork?{forkFromLocked:true,forkRequestId:fork.requestId}:{}),
         ...(input.uploads.length?{uploads:input.uploads.map(item=>item.id)}:{}),...authorization});
       for(const item of input.uploads)item.submitted=true;
       if(s!==current){finishAssignment(rid);return}
@@ -1319,7 +1372,7 @@
   $("olderChat").onclick=()=>load(current,current.before);
   $("reloadChat").onclick=()=>{
     const s=current,restored=!$("chatRestored").hidden;
-    s.warning="";s.restoredError="";warn("");
+    s.warning="";s.restoredError="";s.forkOffer=null;warn("");
     if(restored)return;
     if(s.rid)poll(s);else load(s);
   };
@@ -1330,7 +1383,7 @@
   $("findNext").onclick=()=>moveMatch(1);
   $("findOlder").onclick=async()=>{
     const s=current;
-    if(!s?.before)return;
+    if(!s?.before||s.historyRequest)return;
     $("findOlder").disabled=true;
     await load(s,s.before);
     $("findOlder").disabled=false;
@@ -1348,7 +1401,7 @@
   });
   // Keep Safari from moving the tapped control on blur before its click fires.
   dialog.addEventListener("mousedown",e=>{
-    if(!fine.matches&&document.activeElement===box&&e.target.closest(".composeTools button"))
+    if(!fine.matches&&document.activeElement===box&&e.target.closest(".composeTools button,#forkChat"))
       e.preventDefault();
   });
   box.oninput=()=>{resize();paint(current);suggest()};

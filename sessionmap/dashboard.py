@@ -249,7 +249,7 @@ class Handler(BaseHTTPRequestHandler):
                 name, kind = ASSETS[route.path]
                 return self.reply(200, WEB.joinpath(name).read_bytes(), kind)
             if route.path == "/api/sessions":
-                info = store.overview()
+                info = store.overview(background=True) if isinstance(store, Store) else store.overview()
                 info["chatEnabled"] = bool(getattr(self.server, "chat", None))
                 if info["chatEnabled"]:
                     from .artifact_setup import installed, port_for

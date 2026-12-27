@@ -127,6 +127,8 @@
   font:23px/1.4 var(--mono);letter-spacing:.4em;border-radius:9px;
   border:1px solid var(--chat-border);background:var(--chat-code);caret-color:var(--chat-accent)
 }
+#agentChat .docFolderSetup button{display:block;min-height:40px;padding:8px 12px;margin-top:8px;
+  border-radius:8px;background:var(--accentWash);color:var(--chat-accent);font-weight:600}
 .docFolderButtons{display:flex;gap:10px}
 .docFolderButtons button{padding:6px 18px}
 #agentChat .docFolderButtons .docFolderOpen{flex:1;background:var(--chat-accent);color:var(--chat-panel);border-color:transparent}

@@ -23,6 +23,7 @@
     ask: "M12 22C3 18 4 10 4 5l8-3 8 3c0 5 1 13-8 17Zm-4-10 3 3 5-6",
     edit: "m4 16 12-12a2.8 2.8 0 0 1 4 4L8 20l-5 1 1-5Zm10-10 4 4",
     full: "M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3m-4 4v3",
+    unlocked: "M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0M12 14v3",
     question: "M21 11a9 9 0 0 1-9 9H3l1.6-4A9 9 0 1 1 21 11Zm-12-2a3 3 0 1 1 4 3l-1 1m0 3h.01",
     check: "m5 12 4 4 10-10"
   };
@@ -42,8 +43,8 @@
   const effortLabel = value => Object.hasOwn(efforts, value) ? efforts[value] : value;
   const engineName = engine => engine === "claude" ? "Claude Code" : "Codex";
   const key = s => s.engine + "/" + (s.id || "draft");
-  const defaults = () => ({model: "", effort: "", permission: "read"});
-  let api, warn, schedule, host, sheet, modelButton, permissionButton, active, activeKey, menu, serial = 0;
+  const defaults = s => ({model: "", effort: "", permission: s?.fullAccessDefault ? "full" : "read"});
+  let api, warn, schedule, changed, host, sheet, modelButton, permissionButton, active, activeKey, activePolicy, menu, serial = 0;
   let until=0, statusTicket=0, countdown, once=false, onceKey=null, configured, locking=false;
   const remaining=()=>Math.max(0,Math.ceil((until-Date.now())/1000));
   const usable=s=>!!s&&remaining()>0&&!locking&&(!once||onceKey===key(s));
@@ -85,9 +86,9 @@
     const launch=button("otpGuidePrimary","Mở cửa sổ thiết lập",()=>update(true));
     const retry=button("","Kiểm tra lại",()=>update(false));
     actions.append(dismiss,retry,launch);
-    dialog.append(title,el("p","","OTP xác nhận quyền truy cập của Agent cho riêng dự án này. "
-      +"Cài OTP không tự bật Toàn quyền."),note,actions);
-    let timer,waitingUntil=0,confirmed=false;
+    const help=el("p","","OTP xác nhận quyền truy cập cho riêng dự án này.");
+    dialog.append(title,help,note,actions);
+    let timer,waitingUntil=0,confirmed=false,defaultFull=false;
     dialog.onkeydown=e=>e.stopPropagation();
     dialog.onclose=()=>{
       clearTimeout(timer);
@@ -106,10 +107,16 @@
       try{
         const result=await api({action:start?"setupOtp":"otpStatus"});
         if(!dialog.open)return;
+        if(!start)defaultFull=result.fullAccessDefault===true;
+        help.textContent=defaultFull
+          ?"OTP dùng để mở thư mục bị giới hạn trong trình xem tệp. Toàn quyền của Agent đã được bật mặc định."
+          :"OTP xác nhận quyền truy cập cho riêng dự án này. Cài OTP không tự bật Toàn quyền.";
         if(result.configured){
           confirmed=true;
           title.textContent="Đã thiết lập OTP";
-          note.textContent="Khi cần, chọn Toàn quyền trong thanh soạn tin. Chọn thời hạn và nhập mã mới từ ứng dụng xác thực.";
+          note.textContent=defaultFull
+            ?"Khi mở tệp bị giới hạn, chọn thời hạn và nhập mã mới từ ứng dụng xác thực."
+            :"Khi cần, chọn Toàn quyền trong thanh soạn tin. Chọn thời hạn và nhập mã mới từ ứng dụng xác thực.";
           launch.hidden=retry.hidden=true;
         }else if(!start&&!result.available){
           note.textContent=otpPlatform;
@@ -180,7 +187,7 @@
     return status;
   }
   function checkUnlock(){
-    if(host.open&&!locking&&!menu?.verifying)refreshUnlock().catch(()=>{});
+    if(host.open&&active?.capable&&!active.fullAccessDefault&&!locking&&!menu?.verifying)refreshUnlock().catch(()=>{});
   }
   async function lockNow(){
     if(locking)return;
@@ -199,7 +206,7 @@
   }
 
   function selection(s) {
-    return s?.capable === true ? {...defaults(), ...choices.get(key(s))} : defaults();
+    return s?.capable === true ? {...defaults(s), ...choices.get(key(s))} : defaults();
   }
 
   const touch = () => navigator.maxTouchPoints > 0 || matchMedia("(pointer: coarse)").matches;
@@ -400,6 +407,8 @@
 
   function authorization(s){
     if(s!==active||menu||!host.open||s.rid||s.queued||locking)return null;
+    // The source chooses this policy. Never send the flag back as a credential.
+    if(s.fullAccessDefault)return {};
     if(usable(s))return {useUnlock:true};
     disarm(s);
     warn("Quyền đã hết hạn. Chọn lại Toàn quyền để mở khóa trước khi gửi.",false);
@@ -426,7 +435,7 @@
   }
 
   function init(handlers) {
-    ({api, warn, schedule} = handlers);
+    ({api, warn, schedule, changed} = handlers);
     if (host) return;
     host = byId("agentChat");
     otpEntries();
@@ -462,13 +471,15 @@
 
   function paint(s, busy) {
     const k = key(s);
-    if (s !== active || k !== activeKey) {
+    if (s !== active || k !== activeKey || s.fullAccessDefault !== activePolicy) {
       const promoted=s===active&&s.id&&activeKey===s.engine+"/draft";
-      if(activeKey&&choices.get(activeKey)?.permission==="full"&&!(promoted&&remaining()))
+      if(activeKey&&activePolicy===false&&choices.get(activeKey)?.permission==="full"&&!(promoted&&remaining()))
         choices.set(activeKey,{...choices.get(activeKey),permission:"read"});
       close();
       // The same new draft receives its real session ID on the first reply.
-      if (promoted) {
+      if (s===active&&s.forkedFrom&&activeKey===s.engine+"/"+s.forkedFrom&&choices.has(activeKey)) {
+        choices.set(k, {...choices.get(activeKey)});
+      } else if (promoted) {
         if (choices.has(activeKey)) choices.set(k, choices.get(activeKey));
         choices.delete("codex/draft");
         choices.delete("claude/draft");
@@ -478,6 +489,11 @@
       }
       active = s;
       activeKey = k;
+      if (activePolicy !== s.fullAccessDefault) {
+        if (s.fullAccessDefault === false) disarm(s);
+        activePolicy = s.fullAccessDefault;
+        clearUnlock();
+      }
       checkUnlock();
     }
     const disabled = s.capable !== true || !s.engine || !!busy || !!s.pending || !!s.reason || s.ready === false;
@@ -495,7 +511,8 @@
     permissionButton.dataset.mode = value.permission;
     permissionButton.title = note || (busy ? "Quyền trong lượt đang chạy" : "Quyền của Agent cho lượt tiếp theo");
     permissionButton.setAttribute("aria-label", permissionButton.title + " · " + mode);
-    permissionButton.replaceChildren(icon(value.permission), el("span", "cc-label", mode), icon("down"));
+    const symbol=value.permission==="full"&&s.fullAccessDefault?"unlocked":value.permission;
+    permissionButton.replaceChildren(icon(symbol), el("span", "cc-label", mode), icon("down"));
   }
 
   function open(trigger) {
@@ -510,10 +527,11 @@
     bar.append(title, dismiss);
     const footer = el("div", "cc-actions"), submit = button("cc-primary", "Áp dụng", () => {
       if (menu !== m || m.session !== active || m.trigger.disabled) return;
-      if (m.value.permission==="full"&&!usable(s)){openUnlock(m);return}
+      if (m.value.permission==="full"&&!s.fullAccessDefault&&!usable(s)){openUnlock(m);return}
       choices.set(activeKey, {...m.value});
       close();
       paint(s, false);
+      changed?.(s);
     });
     const m = menu = {trigger, session: s, value: selection(s), body, submit};
     const caption = el("div", "cc-caption", engineName(s.engine) + " · Lượt tiếp theo");
@@ -553,7 +571,9 @@
       ask: "Bạn duyệt từng bản sửa trong dự án. Không chạy lệnh hoặc truy cập mạng.",
       edit: "Tự sửa file và chạy lệnh trong môi trường cô lập của dự án. Không có mạng hoặc quyền bổ sung."
     };
-    notes.full = "Có thể chạy lệnh và thay đổi file ngoài project mà không hỏi lại.";
+    notes.full = m.session.fullAccessDefault
+      ? "Mặc định trên máy này. Agent có thể chạy lệnh, truy cập mạng và sửa hoặc xóa tệp ngoài dự án mà không hỏi lại."
+      : "Có thể chạy lệnh và thay đổi file ngoài project mà không hỏi lại.";
     const list = el("fieldset", "cc-list"), setup=el("div","otpSetup");
     list.setAttribute("aria-label", "Quyền của Agent");
     const set = value => {
@@ -565,6 +585,9 @@
       if(m.session.queued||locking){
         m.submit.disabled=true;
         setup.replaceChildren(el("p","cc-note",locking?"Đang khóa quyền…":"Hãy xóa tin chờ trước khi chọn Toàn quyền."));
+      }else if(m.session.fullAccessDefault){
+        setup.hidden=true;
+        return;
       }else if(!usable(m.session)){
         openUnlock(m);
         return;
@@ -579,7 +602,8 @@
       });
     };
     for (const [key, label] of Object.entries(modes)) {
-      list.append(radio("permission", key, m.value.permission, label, set, notes[key], key));
+      const symbol=key==="full"&&m.session.fullAccessDefault?"unlocked":key;
+      list.append(radio("permission", key, m.value.permission, label, set, notes[key], symbol));
     }
     set(m.value.permission);
     m.body.append(list,setup);
@@ -744,9 +768,14 @@
     return state;
   }
 
+  function clearUnlock() {
+    ++statusTicket;clearTimeout(countdown);until=0;once=false;onceKey=null;configured=undefined;byId("chatUnlock").hidden=true;
+  }
+
   function reset() {
     close();
-    ++statusTicket;clearTimeout(countdown);until=0;once=false;onceKey=null;configured=undefined;byId("chatUnlock").hidden=true;
+    activePolicy=undefined;
+    clearUnlock();
     choices.clear();
     catalogs.clear();
     for (const container of cards.keys()) request(container, null);

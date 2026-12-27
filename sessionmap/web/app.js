@@ -327,6 +327,7 @@ async function reconcileProject(event){
 }
 document.addEventListener("projectchange",reconcileProject);
 $("agentChat").addEventListener("close",reconcileProject);
+let initialRefresh;
 async function update(force=false){
   if(fetching)return;
   fetching=true;
@@ -334,6 +335,14 @@ async function update(force=false){
   $("retry").disabled=true;
   try{
     const data=await read("/api/sessions");
+    clearTimeout(initialRefresh);
+    if(data.refreshing&&!data.revision){
+      $("scope").textContent=data.scope;
+      $("newChat").hidden=$("chatHelp").hidden=!data.chatEnabled;
+      notice("Đang đọc danh sách phiên trên máy nguồn…");
+      initialRefresh=setTimeout(()=>update(true),2000);
+      return;
+    }
     const projects=JSON.stringify([data.scope,data.projects?.version,!!data.canEditProjects]);
     const changed=data.revision!==version||projects!==projectRevision||force;
     if(changed)nativeCatalog=data.sessions;

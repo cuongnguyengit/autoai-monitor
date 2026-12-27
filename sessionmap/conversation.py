@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 from collections import deque
 from pathlib import Path
+from threading import Lock
 
 from .common import timestamp
 
@@ -105,33 +107,123 @@ def _public(record):
             and not record.get("is_compact_summary"))
 
 
-def _claude(paths):
+# Native Claude JSONL uses compact scalar headers before the message and
+# its first content block. Match only at the root and only across simple
+# fields, never inside quoted tool text or nested metadata. Unusual layouts
+# and non-native JSON take the regular decoder path.
+_SCALARS = rb'(?:"[A-Za-z0-9_-]{1,60}":(?:"[^"\\\r\n]{0,180}"|true|false|null|\d{1,18}),){0,8}?'
+_CLAUDE_KIND = re.compile(rb'^\{' + _SCALARS + rb'"type":"([a-zA-Z0-9_-]+)"')
+_CLAUDE_TOOL = re.compile(
+    rb'^\{' + _SCALARS + rb'"message":\{' + _SCALARS + rb'"content":\[\{'
+    rb'(?:"tool_use_id":"[a-zA-Z0-9_-]{1,180}",)?"type":"(?:tool_result|tool_use|server_tool_use)"'
+)
+
+
+def _claude_skip(line):
+    kind = _CLAUDE_KIND.match(line, 0, 1024)
+    if kind and kind[1] not in (b"user", b"assistant"):
+        return True
+    return _CLAUDE_TOOL.match(line, 0, 2048) is not None
+
+
+def _message(role, text, time, uploads):
+    text = _display(text)
+    if text:
+        return {"role": role, "text": text, "time": time, **({"uploads": uploads} if uploads else {})}
+
+
+def _claude_message(path, line):
+    try:
+        row = json.loads(line)
+    except (ValueError, RecursionError):
+        return None
+    if not isinstance(row, dict):
+        return None
+    child = path.parent.name == "subagents" and path.stem.startswith("agent-")
+    role, msg = row.get("type"), row.get("message")
+    if (role not in ("user", "assistant") or not isinstance(msg, dict)
+            or msg.get("role", role) != role or not _public(row) or not _public(msg)):
+        return None
+    if any(row.get(flag) for flag in ("isMeta", "isCompactSummary", "queueTranscriptOnly",
+                                      "sourceToolAssistantUUID", "isApiErrorMessage", "toolUseResult")):
+        return None
+    if child:
+        # A spawned agent's instructions are a tool argument, not a human message.
+        if role == "user" or row.get("agentId") != path.stem[6:]:
+            return None
+    elif row.get("isSidechain") or row.get("agentId"):
+        return None
+    if role == "assistant" and (msg.get("model") == "<synthetic>" or
+                                msg.get("stop_reason") not in (None, "end_turn", "stop_sequence")):
+        return None
+    content = msg.get("content")
+    if isinstance(content, list) and any(isinstance(b, dict) and b.get("type") in
+                                         ("tool_use", "tool_result", "server_tool_use") for b in content):
+        return None
+    text = _text(content, role)
+    if text:
+        return _message(role, text, timestamp(row.get("timestamp")), _uploads(content) if role == "user" else [])
+
+
+# Only byte offsets are retained. File contents and rendered messages are never
+# cached. Re-validate and decode the selected rows on every page request.
+_INDEX_MIN = 8 * 1024 * 1024
+_INDEX_MAX = 10000
+_INDEX = deque(maxlen=12)
+_INDEX_LOCK = Lock()
+
+
+def _signature(stream):
+    st = os.fstat(stream.fileno())
+    return (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+
+
+def _claude_page(paths, before, limit):
+    page = deque(maxlen=limit)
+    seen = 0
     for path in paths:
-        child = path.parent.name == "subagents" and path.stem.startswith("agent-")
-        for _, row in _rows(path):
-            role, msg = row.get("type"), row.get("message")
-            if (role not in ("user", "assistant") or not isinstance(msg, dict)
-                    or msg.get("role", role) != role or not _public(row) or not _public(msg)):
-                continue
-            if any(row.get(flag) for flag in ("isMeta", "isCompactSummary", "queueTranscriptOnly",
-                                              "sourceToolAssistantUUID", "isApiErrorMessage", "toolUseResult")):
-                continue
-            if child:
-                # A spawned agent's instructions are a tool argument, not a human message.
-                if role == "user" or row.get("agentId") != path.stem[6:]:
+        with path.open("rb", buffering=256 * 1024) as stream:
+            signature = _signature(stream)
+            key = (path, signature)
+            collect = signature[2] >= _INDEX_MIN
+            if collect:
+                with _INDEX_LOCK:
+                    known = next((positions for version, positions in _INDEX if version == key), None)
+                if known is not None:
+                    end = len(known) if before is None else min(len(known), max(0, before - seen))
+                    start = max(0, end - limit)
+                    chunk = []
+                    for position in known[start:end]:
+                        stream.seek(position)
+                        message = _claude_message(path, stream.readline())
+                        if not message:
+                            break
+                        chunk.append(message)
+                    if len(chunk) == end - start and _signature(stream) == signature:
+                        page.extend(chunk)
+                        seen += end
+                        continue
+                    stream.seek(0)
+                    collect = False
+            offsets = []
+            offset = 0
+            for line in stream:
+                if before is not None and seen >= before:
+                    return {"messages": list(page), "before": seen - len(page) or None}
+                position, offset = offset, offset + len(line)
+                if _claude_skip(line):
                     continue
-            elif row.get("isSidechain") or row.get("agentId"):
-                continue
-            if role == "assistant" and (msg.get("model") == "<synthetic>" or
-                                        msg.get("stop_reason") not in (None, "end_turn", "stop_sequence")):
-                continue
-            content = msg.get("content")
-            if isinstance(content, list) and any(isinstance(b, dict) and b.get("type") in
-                                                 ("tool_use", "tool_result", "server_tool_use") for b in content):
-                continue
-            text = _text(content, role)
-            if text:
-                yield role, text, timestamp(row.get("timestamp")), _uploads(content) if role == "user" else []
+                message = _claude_message(path, line)
+                if message:
+                    page.append(message)
+                    seen += 1
+                    if collect:
+                        offsets.append(position)
+                        collect = len(offsets) <= _INDEX_MAX
+            if collect and _signature(stream) == signature:
+                with _INDEX_LOCK:
+                    _INDEX.append((key, tuple(offsets)))
+    return {"messages": list(page), "before": seen - len(page) or None}
 
 
 def _codex(paths):
@@ -204,14 +296,16 @@ def history(provider: str, paths: list[Path], *, before: int | None = None, limi
     """Read the last page before an exclusive message ordinal. Never persist text."""
     if provider not in ("codex", "claude"):
         raise ValueError("Unsupported conversation provider")
-    messages = deque(maxlen=max(1, min(limit, 100)))
+    limit = max(1, min(limit, 100))
+    if provider == "claude":
+        return _claude_page(paths, before, limit)
+    messages = deque(maxlen=limit)
     seen = 0
-    stream = _codex(paths) if provider == "codex" else _claude(paths)
-    for role, text, time, uploads in stream:
+    for role, text, time, uploads in _codex(paths):
         if before is not None and seen >= before:
             break
-        text = _display(text)
-        if text:
-            messages.append({"role": role, "text": text, "time": time, **({"uploads": uploads} if uploads else {})})
+        message = _message(role, text, time, uploads)
+        if message:
+            messages.append(message)
             seen += 1
     return {"messages": list(messages), "before": seen - len(messages) or None}

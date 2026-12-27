@@ -169,7 +169,26 @@
       form.append(details);
       form.onkeydown=e=>e.stopPropagation();
       if(!configured){
-        form.append(make("p","docFolderSetup","Trên PC, vào Chat → Chỉ đọc → Toàn quyền → Thiết lập OTP. Sau khi thiết lập, quay lại đây để mở tệp."));
+        const local=["127.0.0.1","localhost"].includes(location.hostname);
+        const setup=make("p","docFolderSetup",local
+          ?"Thiết lập OTP trên máy này để mở thư mục, sau đó bấm Kiểm tra lại."
+          :"Mở tệp này trong Monitor trên máy nguồn và chọn Thiết lập OTP. Sau đó quay lại đây và bấm Kiểm tra lại.");
+        if(local){
+          const start=make("button","","Thiết lập OTP");
+          start.type="button";
+          start.onclick=async()=>{
+            start.disabled=true;
+            try{
+              const data=await api({action:"setupOtp"});
+              if(step!==ticket||s!==session())return;
+              if(data.configured)return open(target);
+              setup.textContent="Trong cửa sổ AutoAI Monitor, bấm Tạo mã QR. Quét mã rồi nhập 6 số vào cửa sổ đó. Sau đó bấm Kiểm tra lại.";
+            }catch(e){error.textContent=e.message}
+            finally{start.disabled=false}
+          };
+          setup.append(" ",start);
+        }
+        form.append(setup);
         form.onsubmit=e=>{e.preventDefault();open(target)};
       }else{
         const duration=make("fieldset"),label=make("label","docFolderCode","Mã OTP 6 số");
