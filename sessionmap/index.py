@@ -250,17 +250,18 @@ def build(records, seeds):
     parent = {k: n["parent"] for k, n in nodes.items() if n["parent"] in nodes and n["parent"] != k}
     orphans = {k for k, n in nodes.items() if n.get("orphan") or (n["parent"] and k not in parent)}
     callers, native = defaultdict(set), defaultdict(set)
-    reused = set()
+    first_call = {}
     for uid, node in nodes.items():
         for turn in node["turns"]:
             for ev in turn["events"]:
                 target = ev.get("target")
                 if ev["kind"] == "bridge" and target in nodes and nodes[target]["provider"] != node["provider"]:
                     callers[target].add(uid)
-                    target_turns = nodes[target]["turns"]
-                    if ev.get("reused") or (target_turns and ev["start"] and
-                                            target_turns[0]["start"] < ev["start"] - 2000):
-                        reused.add(target)
+                    # Ownership is established at launch. A later resume by
+                    # the same caller cannot turn its own child into a root.
+                    # When timestamps tie, prefer the safer reference.
+                    call = (ev["start"] or 0, not ev.get("reused"))
+                    first_call[target] = min(first_call.get(target, call), call)
                 elif (ev["kind"] == "agent" and target in nodes and target != uid
                       and nodes[target]["provider"] == node["provider"]):
                     native[target].add(uid)
@@ -277,7 +278,9 @@ def build(records, seeds):
                             and nodes[caller]["parent"] == declared):
             parent[target] = caller
     for target, owners in callers.items():
-        if len(owners) == 1 and target not in reused:
+        start, fresh = first_call[target]
+        turns = nodes[target]["turns"]
+        if len(owners) == 1 and fresh and not (turns and start and turns[0]["start"] < start - 2000):
             parent.setdefault(target, next(iter(owners)))
     for uid in list(parent):
         seen = set()

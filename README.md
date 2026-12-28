@@ -7,7 +7,7 @@ Xem **token, thời gian xử lý và đường gọi giữa Codex với Claude 
 Trong thư mục dự án tin cậy, dùng Python 3.11+ có pip, Node.js 22.18+ có npm và npx, Git và CLI đã đăng nhập. Nếu đang chạy bản cũ, hãy dừng Monitor rồi chạy lệnh sau tại thư mục gốc.
 
 ```sh
-npx -y github:cuongnguyengit/autoai-monitor#v1.4.3 --setup --chat
+npx -y github:cuongnguyengit/autoai-monitor#v1.4.4 --setup --chat
 ```
 
 Các lần sau chỉ cần `--chat`. Dùng `--setup-artifacts --chat` nếu đã cài bộ đọc. Với bản apt hoặc Python, thay phần trước các tùy chọn bằng `autoai-monitor` hoặc `python tools/autoai-monitor.pyz`. Trên Linux, chạy lệnh thiết lập bằng tài khoản thường.
@@ -20,14 +20,14 @@ Với lệnh chạy lâu, Chat chờ kết quả của lệnh và nhận tín hi
 
 Nếu Windows dùng CC Auto, thêm `--claude-terminal` khi chạy `--chat`. Với chế độ `native_fork` của CC Auto, Monitor chọn tự động cho phiên mới. Khi nhắn tiếp, Monitor hỏi CC Auto hồ sơ nào khớp tài khoản và tổ chức gốc của phiên rồi dùng hồ sơ đó. Nếu không xác nhận được, Monitor dừng trước khi gửi và giữ bản nháp. Monitor không tự chuyển lịch sử sang tài khoản khác hay tạo bản sao như tính năng của VS Code.
 
-Đợi lượt đang chạy kết thúc rồi dừng Monitor cũ. Tại thư mục dự án, chạy `npx -y github:cuongnguyengit/autoai-monitor#v1.4.3 --chat` hoặc cập nhật [gói apt](#cài-bằng-apt-trên-ubuntu-và-debian) rồi chạy `autoai-monitor --chat`. Mở lại phiên và kiểm tra lịch sử trước khi gửi bản nháp. Monitor không tự gửi lại. Khởi động lại Chat kết thúc các lần xác thực OTP tạm thời.
+Đợi lượt đang chạy kết thúc rồi dừng Monitor cũ. Tại thư mục dự án, chạy `npx -y github:cuongnguyengit/autoai-monitor#v1.4.4 --chat` hoặc cập nhật [gói apt](#cài-bằng-apt-trên-ubuntu-và-debian) rồi chạy `autoai-monitor --chat`. Mở lại phiên và kiểm tra lịch sử trước khi gửi bản nháp. Monitor không tự gửi lại. Khởi động lại Chat kết thúc các lần xác thực OTP tạm thời.
 
 Monitor kiểm tra hoạt động gần đây khi lịch sử ghi phiên chưa kết thúc. Nếu Agent vẫn đang xử lý, hãy chờ lượt đó xong. Khi Codex Desktop giữ quyền ghi phiên gốc ở chế độ Toàn quyền mặc định, bạn có thể chọn **Tiếp tục ở nhánh mới**. Thao tác này tạo một phiên Codex riêng có ngữ cảnh cũ và gửi bản nháp đến đó. Để tiếp tục đúng phiên gốc, hãy để ứng dụng đang giữ phiên nhả quyền ghi rồi mở lại phiên trong Monitor.
 
 **Chỉ bật Toàn quyền mặc định trên máy và dự án tin cậy.** Bản cài mới bắt đầu ở **Chỉ đọc** và yêu cầu OTP khi mở Toàn quyền. Để bỏ OTP cho Chat, chạy một lần ngay trên máy nguồn trong thư mục dự án bằng tài khoản chạy Monitor.
 
 ```sh
-npx -y github:cuongnguyengit/autoai-monitor#v1.4.3 --chat --default-permission full
+npx -y github:cuongnguyengit/autoai-monitor#v1.4.4 --chat --default-permission full
 ```
 
 Với gói apt, chạy `autoai-monitor --chat --default-permission full`. Lựa chọn được lưu theo tài khoản và đường dẫn dự án. Lần sau chỉ cần `--chat`. Mọi phiên Chat của dự án, cả mới và cũ, mở ở **Toàn quyền**. Bạn có thể chọn quyền thấp hơn trong từng phiên. Để khôi phục **Chỉ đọc** và yêu cầu OTP, dừng Monitor khi rảnh rồi chạy lại với `--chat --default-permission read`.
@@ -39,13 +39,13 @@ Bất kỳ ai truy cập được Chat đều có thể cho Agent chạy lệnh,
 Dừng Monitor cũ, mở terminal tại thư mục gốc của dự án rồi chạy bằng **cùng tài khoản** dùng cho Chat. Với npx, dùng lệnh sau.
 
 ```sh
-npx -y github:cuongnguyengit/autoai-monitor#v1.4.3 --setup-otp --chat
+npx -y github:cuongnguyengit/autoai-monitor#v1.4.4 --setup-otp --chat
 ```
 
 Trên Ubuntu Desktop, nếu muốn dùng cửa sổ QR, cài `sudo apt install python3-tk`. Nếu dùng gói apt của Monitor, có thể cập nhật và thiết lập như sau.
 
 ```sh
-curl -fL https://github.com/cuongnguyengit/autoai-monitor/releases/download/v1.4.3/autoai-monitor.deb -o /tmp/autoai-monitor.deb
+curl -fL https://github.com/cuongnguyengit/autoai-monitor/releases/download/v1.4.4/autoai-monitor.deb -o /tmp/autoai-monitor.deb
 sudo apt install /tmp/autoai-monitor.deb python3-tk
 autoai-monitor --setup-otp --chat
 ```
@@ -69,7 +69,7 @@ Mỗi dự án có khóa riêng. Trình thiết lập giữ nguyên khóa đã c
 Mở terminal tại thư mục project rồi chạy một lệnh.
 
 ```sh
-npx -y github:cuongnguyengit/autoai-monitor#v1.4.3
+npx -y github:cuongnguyengit/autoai-monitor#v1.4.4
 ```
 
 Cần Node.js 18+ có npx, Git và Python 3.11+. Lệnh tải Monitor từ GitHub rồi mở trình duyệt. Giữ terminal mở và nhấn `Ctrl+C` để dừng. Chế độ dashboard này không tạo tệp cấu hình trong dự án.
@@ -77,7 +77,7 @@ Cần Node.js 18+ có npx, Git và Python 3.11+. Lệnh tải Monitor từ GitHu
 Để dùng **Chat và gửi ảnh, PDF, Word, Excel**, cài và đăng nhập Codex CLI hoặc Claude Code trên máy đó. Từ thư mục dự án tin cậy, chạy lệnh này thay cho lệnh trên.
 
 ```sh
-npx -y github:cuongnguyengit/autoai-monitor#v1.4.3 --chat --setup-uploads
+npx -y github:cuongnguyengit/autoai-monitor#v1.4.4 --chat --setup-uploads
 ```
 
 Lần đầu, `--setup-uploads` dùng pip tải các bộ đọc tệp vào `~/.autoai-monitor/readers/`. Không cài thư viện vào project hay Python hệ thống. Lần sau có thể bỏ `--setup-uploads`. Nếu có nhiều Python, đặt biến môi trường `AUTOAI_MONITOR_PYTHON` thành đường dẫn tuyệt đối đến trình thông dịch bạn muốn dùng.
@@ -129,6 +129,7 @@ Nếu dự án đã có tệp cũ `AutoAI-Monitor.cmd`, Windows có thể ưu ti
 - **Projects** nhóm và ghim phiên. Có thể ghim dự án, phân biệt phiên gốc với Agent con, chọn nhiều phiên để chuyển nhóm, gắn hoặc gỡ phiên cha. Liên kết thủ công không sửa lịch sử CLI.
 - **Bản đồ** có thể mở rộng, thu phóng, di chuyển và chọn từng nút để xem chi tiết. Giao diện hỗ trợ nền sáng và tối.
 - **Chọn biểu tượng mắt xích** để xem phiên gọi chéo giữa hai CLI. Trong dòng thời gian, chọn **Agent / CLI** để xem từng lần gọi.
+- Với skill `claude-coworker`, Monitor lấy mã phiên Claude từ kết quả `cc_cowork.py ask`. Nếu Codex tạo phiên rồi gọi lại bằng `--resume`, chọn đường nối để xem cả hai lượt. Khi chạy `--detach`, hãy lấy kết quả bằng `cc_cowork.py job <mã việc> --wait 600` trong cùng phiên Codex.
 - **Chọn nút trên bản đồ** để xem token, công cụ, lỗi và thời lượng riêng của từng nhánh. Thời lượng tổng chỉ tính một lần các khoảng xử lý chồng nhau.
 - **Kiểm tra dữ liệu thiếu** khi thấy dấu `—` hoặc “Chưa nối ID”. Lệnh không lưu phiên đích có thể chỉ có thời gian gọi. Không suy ra token của phiên đó từ thời lượng.
 - **Chạy nhiều project** bằng cách mở một terminal cho mỗi project. Monitor thử cổng 8765 rồi tự chọn cổng trống. Tổng ngày, tuần và tháng dùng giờ Việt Nam (UTC+7).

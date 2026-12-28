@@ -1,8 +1,11 @@
-"""Recognize a single Claude subprocess in a recorded PowerShell/Python pipeline."""
+"""Recognize Claude launches in recorded shell commands without executing them."""
 from __future__ import annotations
 
 import ast
+import json
+import ntpath
 import re
+import shlex
 
 
 _PIPE = re.compile(
@@ -16,6 +19,112 @@ _CHECK = re.compile(
 )
 _UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.I)
 _LAUNCH = {"run", "Popen", "check_output", "check_call", "call", "system", "spawn"}
+_JOB = re.compile(r"[0-9]{8}-[0-9]{6}-[a-f0-9]{6}")
+_PYTHON = re.compile(r"(?:py|python(?:3(?:\.\d+)?)?)(?:\.exe)?", re.I)
+
+
+def coworker_call(command):
+    """Identify the skill's ask/job subcommands, not mentions in a prompt or script."""
+    if "cc_cowork.py" not in command.lower() or len(command) > 65536:
+        return None
+    lexer = shlex.shlex(command.strip(), posix=True, punctuation_chars=";&|<>\n")
+    lexer.whitespace_split = True
+    lexer.whitespace = " \t\r"
+    lexer.escape = ""  # Preserve unquoted Windows paths.
+    try:
+        argv = list(lexer)
+    except ValueError:
+        return None
+    if argv[:1] == ["&"]:
+        argv = argv[1:]
+    if not argv or any(re.fullmatch(r"[;&|<>\n]+", arg) for arg in argv):
+        return None
+    args = iter(argv)
+    script = next(args)
+    if _PYTHON.fullmatch(ntpath.basename(script)):
+        script = next(args, "")
+        while script in ("-3", "-B", "-u", "-X", "-Xutf8"):
+            if script == "-X" and next(args, "") != "utf8":
+                return None
+            script = next(args, "")
+    if ntpath.basename(script).lower() != "cc_cowork.py":
+        return None
+    action = next(args, "")
+    if action == "job":
+        job = next(args, "")
+        return ("job", job) if _JOB.fullmatch(job) else None
+    if action != "ask":
+        return None
+    resume, detached = "", False
+    for arg in args:
+        if arg == "--":
+            break
+        flag, sep, value = arg.partition("=")
+        if flag in ("--dry-run", "--help", "-h"):
+            return None
+        if flag == "--detach":
+            detached = True
+        if flag in ("--profile", "--avoid", "--caller", "--mode", "--cwd", "--add-dir", "--model",
+                    "--effort", "--resume", "--name", "--timeout", "--prompt-file"):
+            if not sep:
+                value = next(args, "")
+            if flag == "--resume":
+                if resume or not _UUID.fullmatch(value):
+                    return None
+                resume = value.lower()
+    return ("detach" if detached else "ask", resume)
+
+
+def coworker_receipt(output):
+    """Only trust the wrapper's JSON envelope. The result text may itself contain arbitrary IDs."""
+    if isinstance(output, str):
+        output = output.strip()
+        if output.startswith(("Exit code:", "Process exited with code ", "Chunk ID:")):
+            output = output.partition("\nOutput:")[2].strip()
+        try:
+            output = json.loads(output)
+        except (ValueError, RecursionError):
+            return None
+    if not isinstance(output, dict):
+        return None
+    job, uid = output.get("job_id"), output.get("session_id")
+    if not isinstance(job, str) or not _JOB.fullmatch(job):
+        return None
+    if output.get("status") == "running" and uid is None:
+        return job, ""
+    if type(output.get("ok")) is bool and isinstance(uid, str) and _UUID.fullmatch(uid):
+        return job, uid.lower()
+    return None
+
+
+def resolve_coworkers(turns):
+    """A detached launch and its later polls describe one call in this Codex thread."""
+    detached, results = {}, {}
+    for turn in turns:
+        for event in turn["events"]:
+            call = event.pop("_cowork", None)
+            if not call:
+                continue
+            action, expected = call
+            receipt = event.pop("_receipt", None)
+            if action != "job" and expected:
+                event["reused"] = True
+            if not receipt:
+                continue
+            job, uid = receipt
+            if action == "detach" and not uid:
+                detached[job] = None if job in detached else (event, expected)
+            elif action == "job" and job == expected and uid:
+                results.setdefault(job, set()).add(uid)
+            elif action == "ask" and uid and (not expected or uid == expected):
+                event["target"] = uid
+    for job, call in detached.items():
+        ids = results.get(job, set())
+        if call and len(ids) == 1:
+            event, expected = call
+            uid, = ids
+            if not expected or uid == expected:
+                event["target"] = uid
 
 
 def _flags(values):

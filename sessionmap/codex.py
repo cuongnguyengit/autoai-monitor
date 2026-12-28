@@ -8,7 +8,7 @@ from pathlib import Path
 
 from .common import safe, timestamp
 from .codex_titles import topic
-from .claude_invocation import python_claude_call
+from .claude_invocation import coworker_call, coworker_receipt, python_claude_call, resolve_coworkers
 from .project_hints import ProjectHints
 
 
@@ -52,6 +52,9 @@ def _command(value):
         return ""
     if re.search(r"(?:^|[\\/])(?:claude(?:\.exe|\.cmd|\.ps1)?|cc-account(?:\.exe)?)$", value[0], re.I):
         return shlex.join(value)
+    if any(arg.lower().endswith("cc_cowork.py") for arg in value[:6]) and re.search(
+            r"(?:^|[\\/])(?:py|python(?:3(?:\.\d+)?)?)(?:\.exe)?$", value[0], re.I):
+        return shlex.join(value)
     if re.search(r"(?:^|[\\/])(?:pwsh|powershell|bash|sh|zsh|cmd)(?:\.exe)?$", value[0], re.I):
         if len(value) >= 3 and value[-2].lower() in {"-c", "-lc", "-command", "/c"}:
             return value[-1]
@@ -82,7 +85,11 @@ def _claude_call(cmd):
 
 
 def _classify(event, cmd):
-    if command := _claude_call(cmd) or python_claude_call(cmd):
+    if call := coworker_call(cmd):
+        event["_cowork"] = call
+        if call[0] != "job":
+            event.update(kind="bridge", name="claude")
+    elif command := _claude_call(cmd) or python_claude_call(cmd):
         event.update(kind="bridge", name="claude", _command=command)
         if ("--no-session-persistence" in command and "--input-format" in cmd and
                 "stream-json" in cmd and "control_request" in cmd and "initialize" in cmd and
@@ -153,7 +160,12 @@ def _tool_event(p, ts, turn, pending, hints, cwd):
         output = p.get("output")
         if event.get("_exec_id") and isinstance(output, str) and output.startswith("Script running with cell ID"):
             event["_yielded"] = True
-        if event["kind"] == "bridge":
+        if "_cowork" in event:
+            # Native CommandExecution output takes precedence over an outer
+            # exec wrapper, which may only contain a process handle.
+            if not event.get("_receipt"):
+                event["_receipt"] = coworker_receipt(output if isinstance(output, dict) else _result(output))
+        elif event["kind"] == "bridge":
             result = _result(output)
             if not event.get("_result"):
                 event["_result"] = result
@@ -182,15 +194,20 @@ def _completed(p, ts, turn, pending):
         _classify(nested, _command(item.get("command")))
         if item.get("exit_code") not in (None, 0, "0") or item.get("status") == "failed":
             nested["error"] = True
-        elif nested["kind"] == "tool":
+        elif nested["kind"] == "tool" and "_cowork" not in nested:
             return
+        if "_cowork" in nested:
+            receipt = coworker_receipt(item.get("aggregated_output"))
+            if receipt:
+                nested["_receipt"] = receipt
         if nested["kind"] == "bridge":
-            nested["_result"] = _result(item.get("aggregated_output"))
+            if "_cowork" not in nested:
+                nested["_result"] = _result(item.get("aggregated_output"))
             if str(item.get("id", "")).startswith("exec-"):
                 nested["viaExec"] = True
             # An exec can yield before its shell even starts. Only coalesce that
             # wrapper when the recorded command carries the very same explicit ID.
-            if event is None and (marker := _exec_id(nested["_command"])):
+            if event is None and (marker := _exec_id(nested.get("_command"))):
                 matches = [e for e in turn["events"] if e.get("_yielded") and
                            e.get("_exec_id") == marker and e["kind"] == "tool"]
                 if len(matches) == 1:
@@ -200,6 +217,7 @@ def _completed(p, ts, turn, pending):
             pool = turn["events"] if start is not None else pending.values()
             candidates = [e for e in pool
                           if (e["name"].rsplit(".", 1)[-1] in (_SHELL_TOOLS | {"exec"})
+                              or ("_cowork" in nested and e.get("_cowork") == nested["_cowork"])
                               or e.get("_command") == nested.get("_command", ""))
                           and (start is None or (e["start"] is not None and e["start"] <= start
                                                  and (e["end"] is None or start <= e["end"])))]
@@ -207,7 +225,7 @@ def _completed(p, ts, turn, pending):
                 event = candidates[0]
         if event is None:
             turn["events"].append(nested)
-        elif nested["kind"] == "tool":
+        elif nested["kind"] == "tool" and "_cowork" not in nested:
             event["error"] = True
         else:
             if nested["kind"] == "bridge" and (event["name"] in ("exec","exec_command") or
@@ -352,6 +370,7 @@ def parse(path: Path, *, continuations=(), root: Path | None = None) -> dict | N
                 _tool_event(p, ts, turn, pending, hints, cwd)
         if bad:
             warnings.append(f"Bỏ qua {bad} dòng log thiếu hoặc lỗi.")
+        resolve_coworkers(turns)
         for turn in turns:
             for event in turn["events"]:
                 event.pop("_exec_id", None)
