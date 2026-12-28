@@ -541,7 +541,17 @@
   const recoverChat=make("button","","Lấy lại bản nháp");
   recoverChat.id="recoverChat";recoverChat.type="button";recoverChat.hidden=true;
   recoverChat.setAttribute("aria-label","Lấy lại bản nháp");
-  $("reloadChat").before(recoverChat,forkChat);
+  const checkChat=make("button","","Kiểm tra lại"), lockReason=make("small");
+  checkChat.id="checkChat";checkChat.type="button";checkChat.hidden=true;
+  checkChat.title="Cập nhật trạng thái phiên, không gửi tin nhắn";
+  lockReason.id="chatLockReason";lockReason.hidden=true;
+  $("chatWarning").after(lockReason);
+  $("reloadChat").before(checkChat,recoverChat,forkChat);
+  checkChat.onclick=()=>{
+    const s=current;
+    if(!s||checkChat.hidden||checkChat.disabled||s.pending||s.rid)return;
+    pauseQueue(s);load(s);
+  };
   function occupied(s){return !!(box.value||s.files.length||s.uploads.length)}
   function syncRecovery(s){
     recoverChat.hidden=!s?.recovery||!!s.rid||!!s.pending;
@@ -577,13 +587,20 @@
   };
   function warn(text,retry=true){
     const recovery=current?.recovery&&!current.pending&&!current.rid;
+    const issue=current&&!current.pending&&!current.rid&&(current.historyError||current.reason);
     if(recovery&&!text)text=current.warning;
+    if(!text&&issue)text=issue;
+    // A failed turn and a current read-only reason are independent. Checking
+    // the session must not consume a draft or resubmit the previous message.
+    checkChat.hidden=!issue;
+    lockReason.hidden=!issue||issue===text;
+    lockReason.textContent=lockReason.hidden?"":issue;
     const restored=!!text&&current?.restoredError===text;
     $("chatWarning").textContent=text||"";
     $("chatHint").hidden=!text;
     $("chatRestored").hidden=!restored;
     $("reloadChat").textContent=recovery?"Bỏ nháp":restored?"Đóng":"Tải lại";
-    $("reloadChat").hidden=!retry;
+    $("reloadChat").hidden=!retry||!!issue&&!recovery&&!restored;
     syncFork(current);syncRecovery(current);
   }
   const mobile=matchMedia("(max-width:820px), (pointer:coarse) and (max-width:1024px) and (max-height:530px)");
@@ -778,8 +795,10 @@
     $("chatStart").hidden=!!s.id||busy||!s.ready||!$("chatTemporary").hidden;
     $("olderChat").hidden=!s.before;
     $("olderChat").disabled=s.loading||!!s.historyRequest;
+    checkChat.disabled=!!(s.loading||s.historyRequest||s.pending||s.rid||s.confirming);
+    checkChat.textContent=checkChat.disabled?"Đang kiểm tra…":"Kiểm tra lại";
     box.disabled=locked;
-    box.placeholder=s.reason?"Chỉ xem hội thoại":busy?"Soạn tin tiếp theo…":"Hỏi "+(s.engine?brand(s.engine):"Agent")+"…  @ file, / lệnh";
+    box.placeholder=s.reason||s.historyError?"Chưa thể gửi tin nhắn":busy?"Soạn tin tiếp theo…":"Hỏi "+(s.engine?brand(s.engine):"Agent")+"…  @ file, / lệnh";
     $("attachCode").disabled=locked;
     attachments.sync(s,locked);
     $("chatSlash").disabled=s.pending;
@@ -792,7 +811,7 @@
     action.innerHTML=icon(stopping?"stop":busy?"queue":"send",19);
     action.title=stopping?"Dừng trả lời":blocked?"Tệp chưa sẵn sàng":busy?"Gửi sau khi Agent trả lời":"Gửi tin nhắn";
     action.setAttribute("aria-label",action.title);
-    $("chatKeys").textContent=s.request?"Chờ phản hồi":busy?"Đang trả lời":fine.matches?"Enter gửi · Shift+Enter xuống dòng":"";
+    $("chatKeys").textContent=s.request?"Chờ phản hồi":busy?"Đang trả lời":fine.matches&&!locked?"Enter gửi · Shift+Enter xuống dòng":"";
     $("chatState").classList.toggle("working",busy||!!s.pending);
     for(const b of $("engines").children){
       b.setAttribute("aria-pressed",b.dataset.engine===s.engine);
@@ -845,7 +864,7 @@
         if(!s.ready&&!s.hadFocus)$("chatState").textContent="Đang đọc lịch sử…";
         return;
       }
-      s.historyRequest=null;
+      s.historyRequest=null;s.historyError="";
       s.preview=!!data.filePreview;
       s.canUpload=data.uploads===true;
       s.artifactWorkspace=data.artifacts===true;
@@ -875,7 +894,11 @@
         }));
       }else{
         s.engine=data.provider;s.reason=data.reason;
-        if(data.job){s.rid=data.job.requestId;s.reason="";s.runningOptions=data.job.options}
+        if(data.job){
+          s.rid=data.job.requestId;s.reason="";s.runningOptions=data.job.options;
+          s.updates=data.job.events?data.job.updates:undefined;
+          outputs.render(data.job);
+        }
         if(data.messages)renderHistory(s,data,before);
       }
       const initial=!s.ready&&!s.hadFocus;
@@ -896,7 +919,8 @@
       }
     }catch(e){
       if(s===current&&seq===s.seq){
-        s.historyRequest=null;s.ready=false;pauseQueue(s);warn(s.warning||e.message);$("chatState").textContent="";
+        s.historyRequest=null;s.ready=false;s.historyError=e.message;
+        pauseQueue(s);warn(s.warning||e.message);$("chatState").textContent="";
       }
     }finally{
       s.loading=false;
@@ -952,7 +976,8 @@
     // File objects after switching away and then returning to a failed job.
     if(sentFiles.has(job.requestId))s.sent=sentFiles.get(job.requestId);
     s.runningOptions=job.options;
-    if(job.events){s.updates=job.updates;outputs.render(job)}
+    if(job.events)s.updates=job.updates;
+    if(job.events||!["running","stopping"].includes(job.state))outputs.render(job);
     decision(s,job.request||null);
     if(job.session){
       if(job.forkedFrom&&s.id===job.forkedFrom&&job.session!==s.id){
@@ -1434,7 +1459,7 @@
   });
   // Keep Safari from moving the tapped control on blur before its click fires.
   dialog.addEventListener("mousedown",e=>{
-    if(!fine.matches&&document.activeElement===box&&e.target.closest(".composeTools button,#forkChat,#recoverChat"))
+    if(!fine.matches&&document.activeElement===box&&e.target.closest(".composeTools button,#forkChat,#recoverChat,#checkChat"))
       e.preventDefault();
   });
   box.oninput=()=>{resize();paint(current);suggest()};

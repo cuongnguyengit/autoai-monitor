@@ -417,6 +417,7 @@ class _Tasks:
     def __init__(self):
         self.calls = {}
         self.started = {}
+        self.foreground = set()
         self.notifications = set()
         self.consumed = set()
         self.pending_init = 0
@@ -433,13 +434,32 @@ class _Tasks:
             if child in self.started and self.started[child] != (ref, run):
                 raise _Diagnostic(_TASK_ERROR)
             self.started[child] = (ref, run)
+            if self.calls[ref] in _SHELLS and row.get("is_backgrounded") is False:
+                # A foreground shell already has a command card. Its CLI
+                # bookkeeping task is not a second agent or a second action.
+                self.foreground.add(child)
         elif self.started.get(child) != (ref, run):
             return False
         elif (row["subtype"] == "task_notification" and isinstance(run, str) and run
               and run not in self.notifications and run not in self.consumed):
             self.notifications.add(run)
             self.pending_init += 1
-        return True
+        if row.get("is_backgrounded") is True:
+            self.foreground.discard(child)
+        return child not in self.foreground
+
+    def progress(self, row, host):
+        # Claude Code emits tool_progress every ~30s for a long foreground
+        # command. The synthetic heartbeat ID is not a new call or an agent.
+        ref = row.get("parent_tool_use_id")
+        if (not host or not isinstance(ref, str) or ref not in host.calls
+                or row.get("isReplay") or row.get("agent_id") or row.get("permission_denials")
+                or any(k in row for k in ("request", "response", "message", "result", "event"))):
+            return False
+        name = row.get("tool_name")
+        expected = self.calls.get(ref)
+        return (isinstance(name, str) and expected in host.allowed
+                and (name == expected or (name in _AGENT_TOOLS and expected in _AGENT_TOOLS)))
 
     def child_message(self, row):
         ref, child = row["parent_tool_use_id"], row.get("agent_id")
@@ -552,7 +572,7 @@ def _stream(lines, expected, emit, stop, host=None, *, initialized=None):
             emit("tool", _TOOLS.get(name, name))
             tools.add(uid)
         if host and complete:
-            if mode == "full" and isinstance(uid, str) and uid:
+            if isinstance(uid, str) and uid:
                 tasks.calls[uid] = name
             host.tool(block)
 
@@ -580,6 +600,12 @@ def _stream(lines, expected, emit, stop, host=None, *, initialized=None):
                 or (row.get("permission_denials") and mode == "read")
                 or (kind == "system" and str(subtype).startswith("hook"))):
             raise ValueError()
+        if kind == "tool_progress" and row.get("parent_tool_use_id") is not None:
+            if (not confirmed or uid != confirmed or pending or not tasks.progress(row, host)):
+                raise _Diagnostic(_TASK_ERROR)
+            # This is telemetry only. Never resolve an approval, expose its
+            # description, or close the real tool before its tool_result.
+            continue
         if row.get("parent_tool_use_id") or (row.get("agent_id") and kind in ("assistant", "user", "stream_event")):
             if (mode != "full" or not row.get("parent_tool_use_id") or not confirmed or uid != confirmed or pending
                     or not tasks.child_message(row)):

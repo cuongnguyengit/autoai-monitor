@@ -137,11 +137,12 @@
 #fileHelp{display:block;padding:6px 8px 2px;color:var(--chat-muted);font-size:11.5px}
 #chatHint,#chatQueue{padding:8px 11px;margin-bottom:7px;background:var(--accentWash);border-radius:9px;gap:9px;font-size:13px}
 #chatHint button{margin-left:auto;white-space:nowrap;color:var(--chat-accent);font-weight:620}
-#chatRestored{display:block;font-size:12px;font-weight:500}
-#chatHint:has(:is(#forkChat,#recoverChat):not([hidden])){flex-wrap:wrap;row-gap:6px}
-#chatHint:has(:is(#forkChat,#recoverChat):not([hidden])) [role=status]{flex:1 1 240px;min-width:0}
+#chatRestored,#chatLockReason{display:block;font-size:12px;font-weight:500}
+#chatLockReason{margin-top:4px;color:var(--chat-ink)}
+#chatHint:has(:is(#forkChat,#recoverChat,#checkChat):not([hidden])){flex-wrap:wrap;row-gap:6px}
+#chatHint:has(:is(#forkChat,#recoverChat,#checkChat):not([hidden])) [role=status]{flex:1 1 240px;min-width:0}
 #chatHint #forkChat{border-radius:8px;background:var(--chat-accent);color:var(--chat-panel);padding:7px 12px;min-height:40px}
-#chatHint #recoverChat,#chatHint :is(#forkChat,#recoverChat):not([hidden])~#reloadChat{margin-left:0;padding:7px;min-height:40px}
+#chatHint #checkChat,#chatHint #recoverChat,#chatHint :is(#forkChat,#recoverChat):not([hidden])~#reloadChat{margin-left:0;padding:7px;min-height:40px}
 #chatQueue b{white-space:nowrap;color:var(--chat-accent)}
 #chatQueue span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #findBar{background:var(--chat-rail);padding:5px 14px;border-bottom:1px solid var(--chat-rule);font-size:13px}

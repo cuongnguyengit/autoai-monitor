@@ -86,18 +86,21 @@
 
   const kinds={tool:"Công cụ",diff:"Thay đổi",agent:"Agent",command:"Lệnh",image:"Ảnh",
     question:"Câu hỏi",approval:"Duyệt",plan:"Kế hoạch",notice:"Thông báo"};
-  function list(container,events,requestId){
+  function list(container,events,requestId,live=false){
     const prior=new Map([...container.children].map(n=>[n.dataset.key,n]));
     let last=null;
     for(const e of events){
       const old=prior.get(e.id);prior.delete(e.id);
-      const key=[e.detail,e.status,e.title,e.kind].join("\n");
+      // Tool side effects can outlive a failed or stopped CLI. Without a
+      // result, neither success nor termination of that tool is confirmed.
+      const status=e.status==="running"&&!live?"unknown":e.status;
+      const key=[e.detail,status,e.title,e.kind].join("\n");
       if(old?.eventText===key){last=old;continue}
-      const row=node(e.detail?"details":"div","outEvent "+e.status);
+      const row=node(e.detail?"details":"div","outEvent "+status);
       row.dataset.key=e.id;row.eventText=key;
       const title=node(e.detail?"summary":"div","outTitle");
       title.append(node("span","outTag",kinds[e.kind]||"Công cụ"),node("b","",e.title));
-      const st=e.status==="running"?"Đang chạy":e.status==="error"?"Lỗi":"Xong";
+      const st=status==="running"?"Đang chạy":status==="error"?"Lỗi":status==="done"?"Xong":"Chưa rõ kết quả";
       title.append(node("span","outStatus",st));row.append(title);
       if(e.detail){
         if(e.kind==="image")row.append(image(e.title,e.detail,requestId?{requestId,eventId:e.id}:null)||node("small","","Ảnh nằm ngoài project."));
@@ -110,18 +113,23 @@
     }
     for(const n of prior.values())n.remove();
   }
+  let visibleEvents;
   function render(job){
     const host=$("chatResults");
-    if(!job?.events?.length){host.replaceChildren();host.hidden=true;delete host.dataset.rid;return}
+    // An unchanged updates cursor omits events on the final poll. Reuse only
+    // this turn's visible snapshot, and release it on close or turn change.
+    if(!job||job.requestId!==host.dataset.rid||job.events)visibleEvents=job?.events;
+    if(!visibleEvents?.length){host.replaceChildren();host.hidden=true;delete host.dataset.rid;return}
     if(host.dataset.rid!==job.requestId){
       const root=node("details","outTurn");root.open=true;
       root.append(node("summary"),node("div","outList"));
       host.replaceChildren(root);host.dataset.rid=job.requestId;
     }
     const header=host.querySelector("summary");
-    header.textContent="Hoạt động · "+job.events.length+" mục"+
-      (job.events[0].time?" · "+new Date(job.events[0].time).toLocaleTimeString("vi-VN"):"");
-    list(host.querySelector(".outList"),job.events,job.requestId);host.hidden=false;
+    header.textContent="Hoạt động · "+visibleEvents.length+" mục"+
+      (visibleEvents[0].time?" · "+new Date(visibleEvents[0].time).toLocaleTimeString("vi-VN"):"");
+    const live=job.state==="running"||job.state==="stopping";
+    list(host.querySelector(".outList"),visibleEvents,job.requestId,live);host.hidden=false;
   }
   function older(panel,uid,start,end){
     if(!session()?.capable||uid!==session()?.id)return;

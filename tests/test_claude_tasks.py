@@ -93,6 +93,43 @@ class TestClaudeTasks(unittest.TestCase):
             self.assertNotIn("request", [k for k, _ in self.events])
             self.assertNotIn("private-", repr(self.events))
 
+    def test_two_shells_and_repeated_long_tool_heartbeats(self):
+        def shell(ref):
+            return dict(type="assistant", message=dict(role="assistant", content=[
+                dict(type="tool_use", id=ref, name="Bash", input=dict(command="test"))]))
+
+        def result(ref):
+            return dict(type="user", message=dict(role="user", content=[
+                dict(type="tool_result", tool_use_id=ref, content="ok")]))
+
+        def beat(index, seconds):
+            return dict(type="tool_progress", tool_name="Bash", tool_use_id=f"b-heartbeat-{index}",
+                        parent_tool_use_id="b", elapsed_time_seconds=seconds, heartbeat=True,
+                        description="private-progress")
+
+        first = dict(START, tool_use_id="a", task_type="local_bash", is_backgrounded=False)
+        second = dict(first, tool_use_id="b", run_id="run-2", task_id="child2")
+        before = [shell("a"), first, dict(first, subtype="task_notification", status="completed"),
+                  result("a"), shell("b"), second]
+        after = [dict(second, subtype="task_notification", status="completed"), result("b"), DONE]
+        beats = [beat(0, 30), beat(1, 59), beat(2, 90)]
+        self.assertEqual(self.stream(INIT, *before, *beats, *after), "initial")
+        self.assertEqual([(v["id"], v["status"]) for k, v in self.events if k == "event"],
+                         [("a", "running"), ("a", "done"), ("b", "running"), ("b", "done")])
+        self.assertNotIn("private-progress", repr(self.events))
+        for mode in ("ask", "edit"):
+            setup = dict(INIT, tools=["Bash"], permissionMode=cc._MODES[mode])
+            self.assertEqual(self.stream(setup, shell("b"), *beats, result("b"), DONE, mode=mode), "initial")
+            self.assertNotIn("private-progress", repr(self.events))
+        for bad in (dict(session_id="wrong"), dict(parent_tool_use_id="other"), dict(parent_tool_use_id="a"),
+                    dict(tool_name="Write"), dict(isReplay=True), dict(request={"subtype":"can_use_tool"}),
+                    dict(permission_denials=[1]), dict(result="untrusted"), dict(agent_id="unknown")):
+            with self.subTest(bad=bad), self.assertRaises(cc._Diagnostic):
+                self.stream(INIT, *before, dict(beats[0], **bad), *after)
+            self.assertNotIn("private-progress", repr(self.events))
+        with self.assertRaises(cc._Diagnostic):
+            self.stream(INIT, *before, *beats)
+
     def test_only_native_denial_may_continue(self):
         for name, disabled in (("TaskOutput", False), ("TodoWrite", True), ("UnknownTest", False)):
             self.assertEqual(self.stream(INIT, *proposal(name), denial(name, disabled), DONE), "initial")
