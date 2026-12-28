@@ -37,6 +37,8 @@ _STARTUP_SECONDS = 60
 _BAD_ID = "Claude Code trả về mã phiên không khớp. Đã dừng."
 _TOOLS_ERROR = "Claude Code báo công cụ ngoài danh sách được phép. Đã dừng."
 _ROUTING_ERROR = "Chưa xác nhận được chế độ chọn tài khoản của CC Auto. Kiểm tra cc-account session-routing status trên PC."
+_OWNER_ERROR = ("CC Auto chưa xác định được tài khoản gốc của phiên. "
+                "Kiểm tra phiên trong Claude Code trên máy nguồn. Chưa gửi tin nhắn.")
 
 
 class _Diagnostic(Exception):
@@ -484,31 +486,63 @@ def _stream(lines, expected, emit, stop, host=None, *, initialized=None):
     return answer
 
 
-def _launcher(executable: str, env: dict, home: Path) -> list[str]:
+def _routing_data(executable, env, *args):
+    # The router reads local metadata only. Never return its raw output to Chat.
+    # Inspect can scan a large transcript. Status only reads the local policy.
+    inspect = args[0] == "inspect"
+    try:
+        result = subprocess.run(
+            [executable, "session-routing", *args], env=env, stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=45 if inspect else 5,
+            check=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        data = json.loads(result.stdout)
+        if isinstance(data, dict):
+            return data
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("CC Auto phản hồi quá chậm. Chưa gửi tin nhắn. Hãy thử lại.") from None
+    except (OSError, ValueError, RecursionError, subprocess.SubprocessError):
+        pass
+    raise RuntimeError(_OWNER_ERROR if inspect else _ROUTING_ERROR)
+
+
+def _resume_profile(executable, env, session_id):
+    # CC Auto resolves the original account AND organization, including aliases.
+    # Its VS Code fork policy does not authorize transferring a print-mode turn.
+    if not isinstance(session_id, str) or not _UUID.fullmatch(session_id):
+        raise RuntimeError(_OWNER_ERROR)
+    result = _routing_data(executable, env, "inspect", session_id)
+    status, profile = result.get("status"), result.get("profile")
+    if status == "matched" and isinstance(profile, str) and re.fullmatch(
+            r"[a-z0-9][a-z0-9_-]{0,63}", profile) and not re.fullmatch(
+            r"auto|con|prn|aux|nul|com[0-9]|lpt[0-9]", profile):
+        return profile
+    if status == "profile_unavailable":
+        raise RuntimeError("CC Auto không tìm thấy hồ sơ khớp tài khoản gốc. "
+                           "Kiểm tra đăng nhập tài khoản đó trên máy nguồn. Chưa gửi tin nhắn.")
+    if status == "owner_conflict":
+        raise RuntimeError("CC Auto thấy nhiều tài khoản gốc trong cùng phiên. "
+                           "Hãy kiểm tra phiên trong Claude Code. Chưa gửi tin nhắn.")
+    raise RuntimeError(_OWNER_ERROR)
+
+
+def _launcher(executable: str, env: dict, home: Path, session_id: str | None = None) -> list[str]:
     if Path(executable).name.lower() != "cc-account.exe":
         env["CLAUDE_CONFIG_DIR"] = str(home)
         return [executable]
 
-    # CC Auto's interactive 'terminal' selector intentionally leaves -p,
-    # --safe-mode and --output-format in the inherited CLI environment.
-    # Preserve explicit shell choices. Never choose a named profile ourselves.
+    # An explicit per-shell selection always wins. In print mode "terminal"
+    # passes through the inherited environment without VS Code routing.
     if env.get("CLAUDE_CONFIG_DIR") or env.get("CC_AUTO_TERMINAL_ID"):
         return [executable, "terminal"]
-    try:
-        result = subprocess.run(
-            [executable, "session-routing", "status"], env=env, stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=5, check=True,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        )
-        policy = json.loads(result.stdout)
-    except (OSError, ValueError, subprocess.SubprocessError):
-        raise RuntimeError(_ROUTING_ERROR) from None
-    if isinstance(policy, dict):
-        if policy.get("automatic") is True and policy.get("mode") == "automatic":
-            # Resolve the router's supported auto selector at every launch.
-            # Do not replay a turn or change account-switch consent on resume.
-            return [executable, "run", "auto"]
-        if policy.get("automatic") is False and policy.get("mode") in ("protected", "approved_profiles"):
+    policy = _routing_data(executable, env, "status")
+    if policy.get("automatic") is True and policy.get("mode") == "automatic":
+        return [executable, "run", "auto"]
+    if policy.get("automatic") is False:
+        if policy.get("mode") == "native_fork" and policy.get("autoFork") is True:
+            profile = "auto" if session_id is None else _resume_profile(executable, env, session_id)
+            return [executable, "run", profile]
+        if policy.get("mode") in ("protected", "approved_profiles"):
             return [executable, "terminal"]
     raise RuntimeError(_ROUTING_ERROR)
 
@@ -535,7 +569,7 @@ def run(executable: str, cwd: Path, home: Path, session_id: str | None, prompt: 
     if options and (options.get("model") or options.get("effort")):
         flags += _selection(options, catalog(executable, cwd, home))
     env = os.environ.copy()
-    command = _launcher(executable, env, home)
+    command = _launcher(executable, env, home, session_id)
     if stop.is_set():
         return
     command.extend(flags)
