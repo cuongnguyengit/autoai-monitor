@@ -119,6 +119,22 @@ class ChatDefaultPermission(unittest.TestCase):
             self.assertEqual(hub.dispatch(req), {"error": "missing"})
         self.assertFalse(hub.history_reads)
 
+    def test_started_tool_survives_poll_without_events(self):
+        def runner(provider, executable, cwd, home, uid, prompt, emit, stop, **kw):
+            emit("session", self.uid)
+            emit("event", dict(id="test", kind="command", title="Bash", status="done"))
+            raise RuntimeError("post-command failure")
+        hub = self.start(True)
+        hub.runner = runner
+        req = self.send(provider="claude")
+        result = self.result(hub, req)
+        self.assertEqual(result["state"], "error")
+        self.assertTrue(result["toolStarted"])
+        job = hub.dispatch(dict(action="poll", requestId=req["requestId"], updates=result["updates"]))["job"]
+        self.assertNotIn("events", job)
+        self.assertTrue(job["toolStarted"])
+        self.assertEqual(job["session"], self.uid)
+
     def test_browser_cannot_enable_policy(self):
         hub = self.start(False)
         for extra in ({}, {"fullAccessDefault": True}, {"persistent_full": True}, {"useUnlock": True}):

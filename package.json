@@ -1,6 +1,6 @@
 {
   "name": "@cuongnguyengit/autoai-monitor",
-  "version": "1.4.1",
+  "version": "1.4.2",
   "private": true,
   "description": "Local session maps, projects, token usage and optional chat for Codex and Claude Code",
   "license": "UNLICENSED",

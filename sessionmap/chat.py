@@ -185,6 +185,9 @@ class Chat:
     @staticmethod
     def _view(job, updates=None):
         result = {k: job[k] for k in ("requestId", "provider", "session", "state", "tool", "error")}
+        # Progress payloads can be elided on poll or evicted from the bounded event log.
+        if job.get("toolStarted"):
+            result["toolStarted"] = True
         if job.get("canFork"):
             result["canFork"] = True
         if job.get("forkedFrom"):
@@ -620,6 +623,8 @@ class Chat:
                             return
                         job["images"][key] = (root, path.relative_to(root).as_posix())
                         text = dict(text, id=key, kind="image", detail=path.name)
+                    if isinstance(text, dict) and text.get("kind") in ("command", "diff", "tool", "agent", "image"):
+                        job["toolStarted"] = True
                     chat_events.record(job, text)
                 elif kind in ("delta", "answer"):
                     job["text"] = ((job["text"] if kind == "delta" else "") + text)[:65000]

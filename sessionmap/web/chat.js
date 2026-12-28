@@ -538,7 +538,25 @@
   }
   const forkChat=make("button","","Tiếp tục ở nhánh mới");
   forkChat.id="forkChat";forkChat.type="button";forkChat.hidden=true;
-  $("reloadChat").before(forkChat);
+  const recoverChat=make("button","","Lấy lại bản nháp");
+  recoverChat.id="recoverChat";recoverChat.type="button";recoverChat.hidden=true;
+  recoverChat.setAttribute("aria-label","Lấy lại bản nháp");
+  $("reloadChat").before(recoverChat,forkChat);
+  function occupied(s){return !!(box.value||s.files.length||s.uploads.length)}
+  function syncRecovery(s){
+    recoverChat.hidden=!s?.recovery||!!s.rid||!!s.pending;
+    if(recoverChat.hidden)return;
+    recoverChat.disabled=occupied(s);
+    recoverChat.textContent=recoverChat.disabled?"Cần để trống ô soạn":"Lấy lại bản nháp";
+    recoverChat.title=recoverChat.disabled?"Hãy để trống ô soạn trước khi lấy lại bản nháp.":"Chỉ đưa nội dung trở lại ô soạn";
+  }
+  recoverChat.onclick=()=>{
+    const s=current;
+    if(!s?.recovery||s.pending||s.rid||occupied(s))return;
+    const draft=s.recovery;
+    s.recovery=null;s.restoredError=s.warning;
+    restore(s,draft);warn(s.warning);paint(s);focusInput();
+  };
   // Only let a deliberate click retry the exact, unsent draft in its own session.
   function forkDraft(s){
     return JSON.stringify([box.value,s.files,s.uploads.map(file=>file.id),controls.selection(s)]);
@@ -558,13 +576,15 @@
     if(!forkChat.hidden&&!forkChat.disabled&&canFork(current))send(null,current.forkOffer);
   };
   function warn(text,retry=true){
+    const recovery=current?.recovery&&!current.pending&&!current.rid;
+    if(recovery&&!text)text=current.warning;
     const restored=!!text&&current?.restoredError===text;
     $("chatWarning").textContent=text||"";
     $("chatHint").hidden=!text;
     $("chatRestored").hidden=!restored;
-    $("reloadChat").textContent=restored?"Đóng":"Tải lại";
+    $("reloadChat").textContent=recovery?"Bỏ nháp":restored?"Đóng":"Tải lại";
     $("reloadChat").hidden=!retry;
-    syncFork(current);
+    syncFork(current);syncRecovery(current);
   }
   const mobile=matchMedia("(max-width:820px), (pointer:coarse) and (max-width:1024px) and (max-height:530px)");
   const fine=matchMedia("(pointer:fine)");
@@ -613,6 +633,7 @@
   function discard(draft){
     attachments.release(draft?.uploads);
     attachments.release(draft?.queued?.uploads);
+    attachments.release(draft?.recovery?.uploads);
   }
   const atBottom=()=>log.scrollHeight-log.scrollTop-log.clientHeight<95;
   let followEnd=true,logHeight=0;
@@ -766,7 +787,7 @@
     $("stopChat").disabled=s.stopping;
     const stopping=busy&&!hasText;
     action.disabled=stopping?s.stopping:locked||!s.engine||!hasText||!!blocked||s.stopping||!!s.queued;
-    syncFork(s);
+    syncFork(s);syncRecovery(s);
     action.classList.toggle("stop",stopping);
     action.innerHTML=icon(stopping?"stop":busy?"queue":"send",19);
     action.title=stopping?"Dừng trả lời":blocked?"Tệp chưa sẵn sàng":busy?"Gửi sau khi Agent trả lời":"Gửi tin nhắn";
@@ -845,7 +866,7 @@
             stash(s);
             const draft=takeDraft("job/"+job.requestId);
             attachments.dismiss();
-            s.draftProject=null;s.queued=draft?.queued;
+            s.draftProject=null;s.queued=draft?.queued;s.recovery=null;
             restore(s,draft);queueBar(s);
             s.rid=job.requestId;s.engine=job.provider;s.reason="";s.warning="";
             warn("");paint(s);poll(s);
@@ -972,7 +993,15 @@
         job.state==="done"&&job.forkedFrom&&job.session!==job.forkedFrom?"Đã chuyển sang nhánh mới.":"";
       if(job.state==="done"&&s.queued&&!s.queued.paused)s.completed=job;
       else pauseQueue(s);
-      if(job.state==="error"||job.state==="stopped"&&(s.startedNew||s.sent?.uploads?.length)){
+      if(job.toolStarted&&(job.state==="error"||job.state==="stopped")){
+        // The tool may have changed files before the CLI failed. Keep the
+        // actual session and never prime Enter or the queue to repeat it.
+        discard(s.recovery);
+        s.recovery=s.sent||{text:job.prompt};
+        attachments.returned(s.recovery.uploads);
+        s.restoredError="";s.forkOffer=null;
+        s.warning=["Đã có công cụ chạy. Kiểm tra kết quả trước khi gửi lại.",job.error].filter(Boolean).join(" ");
+      }else if(job.state==="error"||job.state==="stopped"&&(s.startedNew||s.sent?.uploads?.length)){
         attachments.returned(s.sent?.uploads);
         if(!box.value&&!s.files.length&&!s.uploads.length){
           restore(s,s.sent||{text:job.prompt});
@@ -1038,6 +1067,7 @@
     const rid=crypto.randomUUID();
     ++s.seq;s.historyRequest=null;
     input.requestId=rid;input.fork=!!fork;s.forkOffer=null;
+    discard(s.recovery);s.recovery=null;
     if(!s.id&&s.draftProject&&s.draftProject!=="all"){
       pendingProjects.set(rid,s.draftProject);
       if(pendingProjects.size>24)pendingProjects.delete(pendingProjects.keys().next().value);
@@ -1254,8 +1284,9 @@
     finishAssignment(s.rid);
     const key=s.id||(s.rid?"job/"+s.rid:"new/"+s.draftProject);
     const draft={text:box.value,files:s.files,uploads:s.uploads,engine:s.engine,queued:s.queued?{...s.queued,paused:true}:null};
+    if(s.recovery){draft.recovery=s.recovery;draft.warning=s.warning}
     discard(drafts.get(key));
-    if(draft.text||draft.files.length||draft.uploads.length||draft.queued)drafts.set(key,draft);else drafts.delete(key);
+    if(draft.text||draft.files.length||draft.uploads.length||draft.queued||draft.recovery)drafts.set(key,draft);else drafts.delete(key);
     if(drafts.size>12)discard(takeDraft(drafts.keys().next().value));
   }
   function takeDraft(key){
@@ -1274,6 +1305,7 @@
     const draft=takeDraft(t?.id||"new/"+draftProject);
     const s=current={id:t?.id||null,draftProject,engine:t?.provider||draft?.engine||previous?.engine,title:t&&displayTitle(t),
       files:draft?.files||[],uploads:draft?.uploads||[],queued:draft?.queued,seq:0,ready:false,rev:null,meta:t,traceTicket:0,
+      recovery:draft?.recovery,warning:draft?.warning,
       trace:t&&trace?.summary?.id===t.id&&familyTree.members(t.id).length===1?trace:null};
     box.value=draft?.text||"";
     chips(s);queueBar(s);warn("");
@@ -1371,7 +1403,8 @@
   $("agentTasks").onclick=()=>outputs.agents();
   $("olderChat").onclick=()=>load(current,current.before);
   $("reloadChat").onclick=()=>{
-    const s=current,restored=!$("chatRestored").hidden;
+    const s=current,restored=!$("chatRestored").hidden||!recoverChat.hidden;
+    if(!recoverChat.hidden){discard(s.recovery);s.recovery=null}
     s.warning="";s.restoredError="";s.forkOffer=null;warn("");
     if(restored)return;
     if(s.rid)poll(s);else load(s);
@@ -1401,7 +1434,7 @@
   });
   // Keep Safari from moving the tapped control on blur before its click fires.
   dialog.addEventListener("mousedown",e=>{
-    if(!fine.matches&&document.activeElement===box&&e.target.closest(".composeTools button,#forkChat"))
+    if(!fine.matches&&document.activeElement===box&&e.target.closest(".composeTools button,#forkChat,#recoverChat"))
       e.preventDefault();
   });
   box.oninput=()=>{resize();paint(current);suggest()};

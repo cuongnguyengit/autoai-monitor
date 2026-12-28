@@ -7,23 +7,25 @@ Xem **token, thời gian xử lý và đường gọi giữa Codex với Claude 
 Trong thư mục dự án tin cậy, dùng Python 3.11+ có pip, Node.js 22.18+ có npm và npx, Git và CLI đã đăng nhập. Nếu đang chạy bản cũ, hãy dừng Monitor rồi chạy lệnh sau tại thư mục gốc.
 
 ```sh
-npx -y github:cuongnguyengit/autoai-monitor#v1.4.1 --setup --chat
+npx -y github:cuongnguyengit/autoai-monitor#v1.4.2 --setup --chat
 ```
 
 Các lần sau chỉ cần `--chat`. Dùng `--setup-artifacts --chat` nếu đã cài bộ đọc. Với bản apt hoặc Python, thay phần trước các tùy chọn bằng `autoai-monitor` hoặc `python tools/autoai-monitor.pyz`. Trên Linux, chạy lệnh thiết lập bằng tài khoản thường.
 
 ### Tiếp tục phiên và chọn quyền mặc định
 
+Trong **Toàn quyền**, Claude có thể gọi Agent con và nhận kết quả tác vụ nền. Khi bạn yêu cầu Codex, Monitor hướng dẫn Claude dùng lệnh Codex trên máy nguồn vì chế độ an toàn không nạp Agent của plugin. Nếu công cụ đã bắt đầu chạy rồi lượt chat bị dừng, hãy kiểm tra **Hoạt động** trước khi bấm **Lấy lại bản nháp**. Nút này chỉ điền lại ô soạn. Nó không gửi tin hay hoàn tác thao tác đã chạy.
+
 Nếu Windows dùng CC Auto, thêm `--claude-terminal` khi chạy `--chat`. Với chế độ `native_fork` của CC Auto, Monitor chọn tự động cho phiên mới. Khi nhắn tiếp, Monitor hỏi CC Auto hồ sơ nào khớp tài khoản và tổ chức gốc của phiên rồi dùng hồ sơ đó. Nếu không xác nhận được, Monitor dừng trước khi gửi và giữ bản nháp. Monitor không tự chuyển lịch sử sang tài khoản khác hay tạo bản sao như tính năng của VS Code.
 
-Đợi lượt đang chạy kết thúc rồi dừng Monitor cũ. Tại thư mục dự án, chạy `npx -y github:cuongnguyengit/autoai-monitor#v1.4.1 --chat` hoặc cập nhật [gói apt](#cài-bằng-apt-trên-ubuntu-và-debian) rồi chạy `autoai-monitor --chat`. Mở lại phiên và kiểm tra lịch sử trước khi gửi bản nháp. Monitor không tự gửi lại. Khởi động lại Chat kết thúc các lần xác thực OTP tạm thời.
+Đợi lượt đang chạy kết thúc rồi dừng Monitor cũ. Tại thư mục dự án, chạy `npx -y github:cuongnguyengit/autoai-monitor#v1.4.2 --chat` hoặc cập nhật [gói apt](#cài-bằng-apt-trên-ubuntu-và-debian) rồi chạy `autoai-monitor --chat`. Mở lại phiên và kiểm tra lịch sử trước khi gửi bản nháp. Monitor không tự gửi lại. Khởi động lại Chat kết thúc các lần xác thực OTP tạm thời.
 
 Monitor kiểm tra hoạt động gần đây khi lịch sử ghi phiên chưa kết thúc. Nếu Agent vẫn đang xử lý, hãy chờ lượt đó xong. Khi Codex Desktop giữ quyền ghi phiên gốc ở chế độ Toàn quyền mặc định, bạn có thể chọn **Tiếp tục ở nhánh mới**. Thao tác này tạo một phiên Codex riêng có ngữ cảnh cũ và gửi bản nháp đến đó. Để tiếp tục đúng phiên gốc, hãy để ứng dụng đang giữ phiên nhả quyền ghi rồi mở lại phiên trong Monitor.
 
 **Chỉ bật Toàn quyền mặc định trên máy và dự án tin cậy.** Bản cài mới bắt đầu ở **Chỉ đọc** và yêu cầu OTP khi mở Toàn quyền. Để bỏ OTP cho Chat, chạy một lần ngay trên máy nguồn trong thư mục dự án bằng tài khoản chạy Monitor.
 
 ```sh
-npx -y github:cuongnguyengit/autoai-monitor#v1.4.1 --chat --default-permission full
+npx -y github:cuongnguyengit/autoai-monitor#v1.4.2 --chat --default-permission full
 ```
 
 Với gói apt, chạy `autoai-monitor --chat --default-permission full`. Lựa chọn được lưu theo tài khoản và đường dẫn dự án. Lần sau chỉ cần `--chat`. Mọi phiên Chat của dự án, cả mới và cũ, mở ở **Toàn quyền**. Bạn có thể chọn quyền thấp hơn trong từng phiên. Để khôi phục **Chỉ đọc** và yêu cầu OTP, dừng Monitor khi rảnh rồi chạy lại với `--chat --default-permission read`.
@@ -35,13 +37,13 @@ Bất kỳ ai truy cập được Chat đều có thể cho Agent chạy lệnh,
 Dừng Monitor cũ, mở terminal tại thư mục gốc của dự án rồi chạy bằng **cùng tài khoản** dùng cho Chat. Với npx, dùng lệnh sau.
 
 ```sh
-npx -y github:cuongnguyengit/autoai-monitor#v1.4.1 --setup-otp --chat
+npx -y github:cuongnguyengit/autoai-monitor#v1.4.2 --setup-otp --chat
 ```
 
 Trên Ubuntu Desktop, nếu muốn dùng cửa sổ QR, cài `sudo apt install python3-tk`. Nếu dùng gói apt của Monitor, có thể cập nhật và thiết lập như sau.
 
 ```sh
-curl -fL https://github.com/cuongnguyengit/autoai-monitor/releases/download/v1.4.1/autoai-monitor.deb -o /tmp/autoai-monitor.deb
+curl -fL https://github.com/cuongnguyengit/autoai-monitor/releases/download/v1.4.2/autoai-monitor.deb -o /tmp/autoai-monitor.deb
 sudo apt install /tmp/autoai-monitor.deb python3-tk
 autoai-monitor --setup-otp --chat
 ```
@@ -65,7 +67,7 @@ Mỗi dự án có khóa riêng. Trình thiết lập giữ nguyên khóa đã c
 Mở terminal tại thư mục project rồi chạy một lệnh.
 
 ```sh
-npx -y github:cuongnguyengit/autoai-monitor#v1.4.1
+npx -y github:cuongnguyengit/autoai-monitor#v1.4.2
 ```
 
 Cần Node.js 18+ có npx, Git và Python 3.11+. Lệnh tải Monitor từ GitHub rồi mở trình duyệt. Giữ terminal mở và nhấn `Ctrl+C` để dừng. Chế độ dashboard này không tạo tệp cấu hình trong dự án.
@@ -73,7 +75,7 @@ Cần Node.js 18+ có npx, Git và Python 3.11+. Lệnh tải Monitor từ GitHu
 Để dùng **Chat và gửi ảnh, PDF, Word, Excel**, cài và đăng nhập Codex CLI hoặc Claude Code trên máy đó. Từ thư mục dự án tin cậy, chạy lệnh này thay cho lệnh trên.
 
 ```sh
-npx -y github:cuongnguyengit/autoai-monitor#v1.4.1 --chat --setup-uploads
+npx -y github:cuongnguyengit/autoai-monitor#v1.4.2 --chat --setup-uploads
 ```
 
 Lần đầu, `--setup-uploads` dùng pip tải các bộ đọc tệp vào `~/.autoai-monitor/readers/`. Không cài thư viện vào project hay Python hệ thống. Lần sau có thể bỏ `--setup-uploads`. Nếu có nhiều Python, đặt biến môi trường `AUTOAI_MONITOR_PYTHON` thành đường dẫn tuyệt đối đến trình thông dịch bạn muốn dùng.

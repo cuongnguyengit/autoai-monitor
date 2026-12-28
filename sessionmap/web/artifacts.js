@@ -63,7 +63,7 @@
     pendingLink();
   }
   const commands={
-    npx:"npx -y github:cuongnguyengit/autoai-monitor#v1.4.1",
+    npx:"npx -y github:cuongnguyengit/autoai-monitor#v1.4.2",
     debian:"autoai-monitor",pyz:"python tools/autoai-monitor.pyz",source:"python run_monitor.py"
   };
   function command(){

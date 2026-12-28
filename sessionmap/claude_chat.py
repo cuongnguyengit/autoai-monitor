@@ -19,7 +19,8 @@ _UUID = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
 _TOOLS = {"Read": "Đang đọc tệp…", "Glob": "Đang tìm tệp…", "Grep": "Đang tìm trong tệp…"}
 _ALLOWED = ",".join(_TOOLS)
 _COMMON = ["-p", "--verbose", "--output-format", "stream-json", "--include-partial-messages",
-           "--safe-mode", "--strict-mcp-config", "--disable-slash-commands", "--no-chrome"]
+           "--safe-mode", "--strict-mcp-config", "--disallowedTools", "mcp__*",
+           "--disable-slash-commands", "--no-chrome"]
 _BASE = [*_COMMON, "--restricted"]
 _FLAGS = [*_BASE, "--tools", _ALLOWED, "--allowedTools", _ALLOWED, "--permission-mode", "dontAsk",
           "--permission-prompts", "none"]
@@ -28,6 +29,10 @@ _MODES = {"read": "dontAsk", "plan": "plan", "ask": "manual", "edit": "acceptEdi
           "full": "bypassPermissions"}
 _EDITS = ("Write", "Edit")
 _SHELLS = ("Bash", "PowerShell")
+# Agent is advertised as Task in the CLI handshake on some versions.
+_AGENT_TOOLS = frozenset(("Task", "Agent"))
+_TASK_TOOLS = _AGENT_TOOLS | {"TaskOutput", "TaskStop", "TaskCreate", "TaskUpdate", "TaskGet",
+                              "TaskList", "TodoWrite", "ListAgents", "ToolSearch", "Monitor", "SendMessage"}
 _INIT = {"type": "control_request", "request_id": "monitor-init", "request": {"subtype": "initialize"}}
 _FAILED = "Không thể hoàn tất yêu cầu Claude Code."
 _NO_INIT = "Claude Code chưa xác nhận phiên. Kiểm tra lịch sử trước khi gửi lại."
@@ -36,6 +41,22 @@ _MAX_STARTUP_ROWS = 64
 _STARTUP_SECONDS = 60
 _BAD_ID = "Claude Code trả về mã phiên không khớp. Đã dừng."
 _TOOLS_ERROR = "Claude Code báo công cụ ngoài danh sách được phép. Đã dừng."
+_INIT_TOOLS_ERROR = "Claude Code khởi tạo danh sách công cụ không đúng với quyền đã chọn. Đã dừng."
+_CONTROL_ERROR = "Claude Code gửi yêu cầu cấp quyền không hợp lệ. Đã dừng."
+_MCP_ERROR = "Chưa xác nhận được Claude Code đã từ chối công cụ không khả dụng. Đã dừng."
+_TASK_ERROR = "Không xác nhận được tác vụ nền của Claude Code trong phiên này. Đã dừng."
+_TOOL_NAME = re.compile(r"[a-zA-Z][a-zA-Z0-9_-]{0,127}")
+_CODEX_HINT = ("In Monitor safe mode the codex:codex-rescue plugin agent is unavailable. "
+               "When the user requests Codex, follow the project's routing checks and use the shell "
+               "to invoke the installed codex-companion.mjs task or codex exec directly, within the "
+               "user-authorized scope. Do not substitute a Claude agent for Codex. Do not repeat a "
+               "handoff that has already started. Prefer a foreground call and wait for the output. "
+               "Use read-only unless changes are explicitly authorized. For codex exec outside a Git "
+               "repository, use --skip-git-repo-check. Report the actual result or the specific blocker.")
+_MCP_NAME = re.compile(r"mcp__[a-zA-Z0-9_-]{1,128}__[a-zA-Z0-9_-]{1,128}")
+_TOOL_ID = re.compile(r"[a-zA-Z0-9_-]{1,160}")
+_RESUME_HINT = ("Only use tools available in this Monitor turn. Browser and MCP tools from earlier turns "
+                "are unavailable. If you need one of them, explain the limitation instead of calling it.")
 _ROUTING_ERROR = "Chưa xác nhận được chế độ chọn tài khoản của CC Auto. Kiểm tra cc-account session-routing status trên PC."
 _OWNER_ERROR = ("CC Auto chưa xác định được tài khoản gốc của phiên. "
                 "Kiểm tra phiên trong Claude Code trên máy nguồn. Chưa gửi tin nhắn.")
@@ -104,6 +125,8 @@ def _flags(options):
         allowed.add("AskUserQuestion")
         if mode in ("ask", "edit", "full"):
             allowed.update((*_SHELLS, *_EDITS))
+        if mode == "full":
+            allowed.update(_TASK_TOOLS)
         # --restricted rejects the native Full Access mode. Only the gated,
         # single-turn process may use that mode. Retain stdio for any prompts
         # Claude still requires, including managed rules and user questions.
@@ -322,7 +345,7 @@ class _Host:
         request_id, req = row.get("request_id"), row.get("request")
         if (not isinstance(request_id, str) or not request_id or request_id in self.requests
                 or not isinstance(req, dict) or req.get("subtype") != "can_use_tool"):
-            raise _Diagnostic(_TOOLS_ERROR)
+            raise _Diagnostic(_CONTROL_ERROR)
         self.requests.add(request_id)
         name, data = req.get("tool_name"), req.get("input")
         result = None
@@ -343,7 +366,10 @@ class _Host:
         uid, name, data = block.get("id"), block.get("name"), block.get("input")
         if not isinstance(uid, str) or not uid or not isinstance(data, dict):
             return
-        if name in _SHELLS:
+        if name in _AGENT_TOOLS:
+            # Do not include child instructions or private context in activity cards.
+            kind, detail = "agent", str(data.get("description") or "")[:240]
+        elif name in _SHELLS:
             kind, detail = "command", data.get("command", "")
         elif name in _EDITS:
             kind, filename = "diff", data.get("file_path", "")
@@ -373,10 +399,130 @@ class _Host:
         # The dashboard appends new detail to the input already shown for this ID.
         detail = output if isinstance(output, str) else ""
         failed = bool(block.get("is_error"))
+        if kind == "agent":
+            # Child receipts can include private paths and internal instructions.
+            if failed and "Agent type 'codex:codex-rescue' not found" in detail:
+                detail = "Plugin Codex không có trong chế độ an toàn. Claude có thể gọi Codex qua dòng lệnh."
+            else:
+                detail = "Claude Code không hoàn tất được tác vụ con." if failed else ""
         self.event(uid, kind, title, detail, "error" if failed else "done")
         if (not failed and title == "Read" and _project_file(self.cwd, path)
                 and Path(path).suffix.lower() in (".png", ".jpg", ".jpeg", ".webp", ".gif")):
             self.emit("image", dict(id=uid + ":image", path=str((self.cwd / path).resolve()), title=Path(path).name))
+
+
+class _Tasks:
+    """Track only work linked by Claude to this full-access turn."""
+
+    def __init__(self):
+        self.calls = {}
+        self.started = {}
+        self.notifications = set()
+        self.consumed = set()
+        self.pending_init = 0
+        self.awaiting = 0
+
+    def observe(self, row):
+        ref, child = row.get("tool_use_id"), row.get("task_id")
+        if not isinstance(ref, str) or not isinstance(child, str) or not child or row.get("isReplay"):
+            return False
+        if self.calls.get(ref) not in (*_AGENT_TOOLS, *_SHELLS, "Monitor"):
+            return False
+        run = row.get("run_id")
+        if row["subtype"] == "task_started":
+            if child in self.started and self.started[child] != (ref, run):
+                raise _Diagnostic(_TASK_ERROR)
+            self.started[child] = (ref, run)
+        elif self.started.get(child) != (ref, run):
+            return False
+        elif (row["subtype"] == "task_notification" and isinstance(run, str) and run
+              and run not in self.notifications and run not in self.consumed):
+            self.notifications.add(run)
+            self.pending_init += 1
+        return True
+
+    def child_message(self, row):
+        ref, child = row["parent_tool_use_id"], row.get("agent_id")
+        return (isinstance(ref, str) and isinstance(child, str) and self.calls.get(ref) in _AGENT_TOOLS
+                and child in self.started and self.started[child][0] == ref
+                and row["type"] in ("user", "assistant") and not row.get("isReplay")
+                and not row.get("request") and not row.get("permission_denials"))
+
+    def reinitialize(self):
+        # The CLI can start its notification turn before writing the prior result.
+        if not self.pending_init:
+            raise _Diagnostic(_TASK_ERROR)
+        self.pending_init -= 1
+        self.awaiting += 1
+
+    def followup(self, row, index):
+        origin = row.get("origin")
+        if (not self.awaiting or type(row.get("result_index")) is not int
+                or row["result_index"] != index or not isinstance(origin, dict)
+                or origin.get("kind") != "task-notification" or origin.get("producer") != "session-task"
+                or not isinstance(origin.get("runId"), str) or origin["runId"] not in self.notifications):
+            return False
+        self.notifications.remove(origin["runId"])
+        self.consumed.add(origin["runId"])
+        self.awaiting -= 1
+        return True
+
+
+class _MissingTool:
+    """A stale tool *proposal* from history must never enter the permission host.
+
+    Claude Code 2.1.271 emits start, input deltas, final tool_use, then its own
+    synchronous "No such tool" result. Require both native error fields before
+    accepting any more output. No input, error strings or identifiers reach Chat.
+    """
+
+    def __init__(self, block, index, seen):
+        self.uid, self.name, self.index = block.get("id"), block["name"], index
+        self.mcp = self.name.startswith("mcp__")
+        self.complete = False
+        if (not isinstance(self.uid, str) or not _TOOL_ID.fullmatch(self.uid) or self.uid in seen
+                or type(index) is not int or index < 0 or block.get("input") != {}):
+            raise _Diagnostic(_MCP_ERROR)
+
+    def consume(self, row):
+        kind = row.get("type")
+        if not self.complete and kind == "stream_event":
+            event = row.get("event", {})
+            delta = event.get("delta", {})
+            if (event.get("type") == "content_block_delta" and type(event.get("index")) is int
+                    and event["index"] == self.index
+                    and delta.get("type") == "input_json_delta" and isinstance(delta.get("partial_json"), str)):
+                return False
+        message = row.get("message", {})
+        content = message.get("content")
+        if (message.get("role") != kind or not isinstance(content, list)
+                or len(content) != 1 or not isinstance(content[0], dict)):
+            raise _Diagnostic(_MCP_ERROR)
+        block = content[0]
+        if (not self.complete and kind == "assistant" and block.get("type") == "tool_use"
+                and block.get("id") == self.uid and block.get("name") == self.name
+                and isinstance(block.get("input"), dict)):
+            meta = row.get("tool_use_meta")
+            if "tool_use_meta" in row and (not isinstance(meta, list) or len(meta) != 1
+                    or not isinstance(meta[0], dict) or meta[0].get("id") != self.uid):
+                raise _Diagnostic(_MCP_ERROR)
+            self.complete = True
+            return False
+        error = "Error: No such tool available: " + self.name
+        disabled = f"{error}. {self.name} is disabled for this session, in subagents as well as here."
+        if row.get("tool_use_result") == disabled:
+            error = disabled
+        meta = row.get("tool_result_meta")
+        if "tool_result_meta" in row and (not isinstance(meta, list) or len(meta) != 1
+                or not isinstance(meta[0], dict) or meta[0].get("id") != self.uid
+                or meta[0].get("call_ended") not in (None, "target_unavailable")):
+            raise _Diagnostic(_MCP_ERROR)
+        if (self.complete and kind == "user" and block.get("type") == "tool_result"
+                and block.get("tool_use_id") == self.uid and block.get("is_error") is True
+                and block.get("content") == f"<tool_use_error>{error}</tool_use_error>"
+                and row.get("tool_use_result") == error):
+            return True
+        raise _Diagnostic(_MCP_ERROR)
 
 
 def _stream(lines, expected, emit, stop, host=None, *, initialized=None):
@@ -384,16 +530,30 @@ def _stream(lines, expected, emit, stop, host=None, *, initialized=None):
     tools = set()
     allowed = host.allowed if host else _TOOLS
     mode = host.mode if host else "read"
+    no_mcp = False
+    pending = None
+    rejected, referenced = set(), set()
+    advertised = set()
+    tasks = _Tasks()
+    results = 0
 
     def tool(block, complete=False):
         name = block.get("name")
-        if block.get("type") != "tool_use" or name not in allowed:
+        if block.get("type") != "tool_use":
+            raise _Diagnostic("Claude Code trả về loại nội dung chưa được Monitor hỗ trợ. Đã dừng.")
+        if not isinstance(name, str) or name not in allowed:
+            if isinstance(name, str) and (name in _TASK_TOOLS or name in ("Skill", "WebFetch", "WebSearch")):
+                raise _Diagnostic(f"Công cụ {name} không khả dụng trong chế độ đang dùng. Đã dừng.")
             raise _Diagnostic(_TOOLS_ERROR)
         uid = block.get("id")
+        if uid in rejected:
+            raise _Diagnostic(_MCP_ERROR)
         if not uid or uid not in tools:
             emit("tool", _TOOLS.get(name, name))
             tools.add(uid)
         if host and complete:
+            if mode == "full" and isinstance(uid, str) and uid:
+                tasks.calls[uid] = name
             host.tool(block)
 
     for index, line in enumerate(lines):
@@ -416,12 +576,19 @@ def _stream(lines, expected, emit, stop, host=None, *, initialized=None):
         if row.get("error") in ("rate_limit", "rate_limit_error", "billing_error"):
             raise _Diagnostic("Claude Code báo đã chạm hạn mức hoặc có vấn đề thanh toán.")
         if (kind in ("permission_request", "error", "tool_use")
-                or row.get("is_error") or row.get("error") or row.get("parent_tool_use_id")
+                or row.get("is_error") or row.get("error")
                 or (row.get("permission_denials") and mode == "read")
                 or (kind == "system" and str(subtype).startswith("hook"))):
             raise ValueError()
+        if row.get("parent_tool_use_id") or (row.get("agent_id") and kind in ("assistant", "user", "stream_event")):
+            if (mode != "full" or not row.get("parent_tool_use_id") or not confirmed or uid != confirmed or pending
+                    or not tasks.child_message(row)):
+                raise _Diagnostic(_TASK_ERROR)
+            # The parent receives and summarizes the result. A child's private
+            # stream is never a root reply, an approval or another CLI session.
+            continue
         if kind == "system" and subtype == "init":
-            if (confirmed or not isinstance(uid, str) or not _UUID.fullmatch(uid)
+            if ((confirmed and uid != confirmed) or not isinstance(uid, str) or not _UUID.fullmatch(uid)
                     or (expected and uid.lower() != expected.lower())):
                 raise _Diagnostic(_BAD_ID)
             if (row.get("permissionMode") != _MODES[mode]
@@ -431,8 +598,17 @@ def _stream(lines, expected, emit, stop, host=None, *, initialized=None):
                 raise _Diagnostic(f"Claude Code chưa xác nhận chế độ quyền {_MODES[mode]}. Đã dừng.")
             if row.get("mcp_servers"):
                 raise _Diagnostic("Claude Code vẫn bật máy chủ MCP. Đã dừng.")
-            if not isinstance(row.get("tools"), list) or not set(row["tools"]) <= set(allowed):
-                raise _Diagnostic(_TOOLS_ERROR)
+            if (not isinstance(row.get("tools"), list)
+                    or any(not isinstance(t, str) or t not in allowed for t in row["tools"])):
+                raise _Diagnostic(_INIT_TOOLS_ERROR)
+            if confirmed:
+                if (pending or mode != "full" or row.get("mcp_servers") != []
+                        or set(row["tools"]) != advertised):
+                    raise _Diagnostic(_TASK_ERROR)
+                tasks.reinitialize()
+                continue
+            advertised = set(row["tools"])
+            no_mcp = row.get("mcp_servers") == []
             confirmed = uid
             if initialized is not None:
                 initialized.set()
@@ -440,9 +616,29 @@ def _stream(lines, expected, emit, stop, host=None, *, initialized=None):
             continue
         if uid and uid != confirmed:
             raise _Diagnostic(_BAD_ID)
+        if pending:
+            if (uid != confirmed or row.get("tool_use_id") is not None or row.get("isReplay")
+                    or row.get("parent_tool_use_id") is not None):
+                raise _Diagnostic(_MCP_ERROR)
+            if pending.consume(row):
+                rejected.add(pending.uid)
+                label = "Claude Code đã từ chối công cụ MCP" if pending.mcp else "Claude Code đã từ chối công cụ không khả dụng"
+                pending = None
+                host.event(f"monitor:denied:{len(rejected)}", "notice", label,
+                           "Công cụ không chạy. Agent có thể tiếp tục bằng công cụ khác.", "error")
+            continue
+        direct_ref = row.get("tool_use_id")
+        if direct_ref is not None:
+            if direct_ref in rejected:
+                raise _Diagnostic(_MCP_ERROR)
+            referenced.add(direct_ref)
         if kind == "control_request":
-            if not host or mode == "read":
-                raise _Diagnostic(_TOOLS_ERROR)
+            if not host or mode == "read" or results:
+                raise _Diagnostic(_CONTROL_ERROR)
+            ref = row.get("request", {}).get("tool_use_id")
+            if ref in rejected:
+                raise _Diagnostic(_MCP_ERROR)
+            referenced.add(ref)
             host.respond(row)
         elif kind == "stream_event":
             event = row["event"]
@@ -450,6 +646,18 @@ def _stream(lines, expected, emit, stop, host=None, *, initialized=None):
                 raise ValueError()
             if event.get("type") == "content_block_start":
                 block = event["content_block"]
+                name = block.get("name")
+                # A proposal is not an execution. Only continue past an absent
+                # tool when the CLI proves it rejected this exact call.
+                if (no_mcp and host and allowed and uid == confirmed and (answer is None or tasks.awaiting)
+                        and direct_ref is None and row.get("parent_tool_use_id") is None and not row.get("isReplay")
+                        and block.get("type") == "tool_use" and isinstance(name, str)
+                        and ((expected and _MCP_NAME.fullmatch(name)) or
+                             (mode == "full" and name not in advertised and not name.startswith("mcp__")
+                              and _TOOL_NAME.fullmatch(name) and not (
+                                  name in _AGENT_TOOLS and advertised & _AGENT_TOOLS)))):
+                    pending = _MissingTool(block, event.get("index"), tools | referenced | rejected)
+                    continue
                 if block.get("type") not in ("text", "thinking", "redacted_thinking"):
                     tool(block)
             elif event.get("type") == "content_block_delta":
@@ -465,22 +673,41 @@ def _stream(lines, expected, emit, stop, host=None, *, initialized=None):
             if isinstance(content, list):
                 for block in content:
                     if isinstance(block, dict) and block.get("type") == "tool_result":
+                        ref = block.get("tool_use_id")
+                        if ref in rejected:
+                            raise _Diagnostic(_MCP_ERROR)
+                        referenced.add(ref)
                         host.result(block)
-        elif host and kind == "system" and subtype in ("task_started", "task_progress", "task_notification"):
+        elif host and kind == "system" and subtype in ("task_started", "task_progress", "task_updated", "task_notification"):
+            if mode == "full" and (uid != confirmed or not tasks.observe(row)):
+                continue
+            if subtype == "task_updated":
+                continue
             status = "running" if subtype != "task_notification" else (
                 "done" if row.get("status") == "completed" else "error")
             host.event(row.get("task_id", "task"), "agent", "Tác vụ Claude",
                        str(row.get("summary") or row.get("description") or ""), status)
         elif kind == "result":
-            if subtype != "success" or answer is not None or not isinstance(row.get("result"), str):
+            if subtype != "success" or not isinstance(row.get("result"), str):
                 raise ValueError()
-            answer = row["result"]
-            if host and mode != "read":
+            if not results and isinstance(row.get("origin"), dict) and row["origin"].get("kind") == "task-notification":
+                raise _Diagnostic(_TASK_ERROR)
+            if results:
+                if mode != "full" or uid != confirmed or not tasks.followup(row, results):
+                    raise _Diagnostic(_TASK_ERROR)
+            if not results or row["result"].strip():
+                answer = row["result"]
+            results += 1
+            if host and mode != "read" and results == 1:
                 host.stream.close()
             if host and mode == "plan":
                 host.event("plan", "plan", "Kế hoạch", answer, "done")
     if not confirmed:
         raise _Diagnostic(_NO_INIT)
+    if pending:
+        raise _Diagnostic(_MCP_ERROR)
+    if tasks.awaiting:
+        raise _Diagnostic(_TASK_ERROR)
     if not answer or not answer.strip():
         raise _Diagnostic("Claude Code chưa trả về kết quả cuối cùng.")
     return answer
@@ -573,6 +800,11 @@ def run(executable: str, cwd: Path, home: Path, session_id: str | None, prompt: 
     if stop.is_set():
         return
     command.extend(flags)
+    hints = [_RESUME_HINT] if session_id else []
+    if mode == "full":
+        hints.append(_CODEX_HINT)
+    if hints:
+        command.extend(["--append-system-prompt", " ".join(hints)])
     if session_id is not None:
         command.extend(["--resume", session_id])
     finished = threading.Event()
